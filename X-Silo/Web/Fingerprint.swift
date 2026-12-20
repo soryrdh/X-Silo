@@ -1,0 +1,1756 @@
+import Foundation
+
+/// The anti-fingerprinting layer. Each silo gets a deterministic but unique
+/// "device": the same numbers every launch for that silo, different numbers in
+/// every other silo. Everything is wrapped in try/catch so a site that breaks
+/// its own environment does not take the page down with it.
+///
+/// The plugin list is never invented: `pluginPatch` only makes it agree with
+/// `pdfViewerEnabled` when the two already disagree.
+///
+/// `navigator.storage.estimate()` used to be left as the engine reports it,
+/// because that number follows free disk space and a constant would have been a
+/// new tell in place of the old one. It is patched as of build #23 for a reason
+/// that outweighs that: the number WebKit returns belongs to this app's share of
+/// the disk, not to a phone, so every book answered with the same figure and
+/// named the app on every visit. A book now reports its own share taken off, on
+/// top of the real free space the engine answered — see `storagePatch`.
+enum Fingerprint {
+
+    /// Builds the script a silo's pages get. Every part is a fragment of one
+    /// outer function, so the helper never lands on window where a page could
+    /// find it, and a silo that patches nothing gets no script at all.
+    static func script(for silo: Silo) -> String? {
+        // Leak patches run in every mode, the privacy layer on or off
+        // (build #78): the app bridge, the web view's tells, the clipboard,
+        // the plugin list, WebRTC and the persona clock and language are never
+        // this phone's real ones. The layer switch controls only the phone
+        // claims: user agent, canvas, GPU, audio, cores and storage. Device
+        // mode still takes its own canvas and audio noise (`claims` below).
+        let claims = silo.antiFingerprinting || silo.deviceMode
+        var parts: [String] = []
+        // Every book, in every mode: iOS shows its paste prompt, and keeps the
+        // name of the app the text came from, only for a read. A page never
+        // needs a read it did not write itself, so that is the one read served.
+        parts.append(clipboardLock())
+        parts.append(pluginPatch())
+        // A book in device mode reports this phone as it is, language and clock
+        // included, so a direct one has nothing here to rewrite. A direct book
+        // on a detected connection gets the exit country's persona instead, so
+        // its locale and clock are rewritten like a proxied book's - and so is
+        // a device-mode book behind a proxy (build #104): one country's clock
+        // behind another country's address is the tell this layer exists for.
+        if !reportsPhoneItself(silo) {
+            parts.append(localePatch(silo.localeIdentifier))
+            parts.append(timezonePatch(silo.timeZoneIdentifier, silo.localeIdentifier))
+        }
+        // With the user agent switch off the page keeps WebKit's own agent, so
+        // there is nothing to patch. Compatibility mode drops it the same way.
+        let reportsPhone = silo.reportsSpoofedUserAgent
+        if reportsPhone {
+            parts.append(userAgentPatch(silo.userAgent))
+        }
+
+        // WebRTC describes the route rather than the device: a page that opens
+        // a connection can read the address the phone really has, behind any
+        // proxy. It is applied in every mode, the privacy layer off and
+        // compatibility mode included (build #78).
+        parts.append(webRTCPatch())
+
+        // Compatibility mode drops the phone claims a bot check treats as
+        // tampering; the leak patches above stay closed.
+        if !silo.compatibilityMode {
+            // The agent, the screen, the canvas, the GPU, the audio and the core
+            // count describe one phone, so they travel together: whenever a page
+            // is told a phone's agent it is told that phone's hardware too.
+            if reportsPhone && claims {
+                let phone = UserAgentPool.profile(at: silo.userAgentIndex, variant: silo.variant)
+                parts.append(canvasPatch(phone))
+                parts.append(gpuPatch(phone))
+                parts.append(audioPatch(phone))
+                parts.append(hardwarePatch(phone))
+                parts.append(storagePatch(phone, created: silo.createdAt))
+            } else if silo.deviceMode && claims {
+                // A book in device mode reports this iPhone, but it is still its
+                // own visitor: the canvas and the audio carry this book's own
+                // noise, seeded by its variant, which is the pair a page hashes
+                // to tell two visitors apart. The agent, the screen, the GPU
+                // and the core count stay the phone's own, so nothing about the
+                // phone is invented — only the noise every X-Silo already gets.
+                let phone = UserAgentPool.profile(at: silo.userAgentIndex, variant: silo.variant)
+                parts.append(canvasPatch(phone))
+                parts.append(audioPatch(phone))
+            }
+
+            // Hardening answers as the phone this page is told about answers. A
+            // request is never made to return null, and never blocked, while
+            // that phone's Safari would have served it: the surface stays
+            // exactly as WebKit built it. Only a release that never had the API
+            // loses it, which is what a real Safari of that release looks like.
+            // A X-Silo that keeps nothing on disk is a memory-only store, and a
+            // memory-only store answers the free-space question with a quota of
+            // zero - the one number every incognito detector reads (build #62).
+            // Its own share is taken off a real figure instead, so the space a
+            // page is told it may use is a phone's.
+            if silo.isEphemeral && !reportsPhone && claims {
+                parts.append(storagePatch(UserAgentPool.profile(at: silo.userAgentIndex, variant: silo.variant),
+                                          created: silo.createdAt))
+            }
+
+            let claimed = claimedRelease(for: silo)
+            if silo.disableWebGPU { parts.append(webGPUPatch(claimedIOS: claimed.major)) }
+            if silo.disableWebTransport { parts.append(webTransportPatch(claimedIOS: claimed)) }
+            if silo.disableApplePay { parts.append(applePayPatch()) }
+        }
+
+        // The web view's own tells go in every presentation, compatibility mode
+        // included (builds #51, #78): removing the app's bridge and the APIs a
+        // Safari tab never had is not a claim about the phone, so no check can
+        // read it as tampering. The rest answers as this phone answers.
+        parts.append(Surface.bridge())
+        parts.append(Surface.tells(darkScheme: silo.variant % 2 == 0,
+                                   applePay: !silo.disableApplePay))
+
+        // A page's workers are a page too (build #62). Before this, a Worker
+        // built a global of its own with WebKit's agent, core count, language
+        // and clock, so a site that hashed a worker saw this app where the top
+        // frame showed a phone. The same persona goes into every same-origin
+        // worker script, which is what `workerPatch` wraps. Locale and clock
+        // travel even with the privacy layer off (build #78).
+        var workerParts: [String] = []
+        if reportsPhone { workerParts.append(userAgentPatch(silo.userAgent)) }
+        if !reportsPhoneItself(silo) {
+            workerParts.append(localePatch(silo.localeIdentifier))
+            workerParts.append(timezonePatch(silo.timeZoneIdentifier, silo.localeIdentifier))
+        }
+        // A worker can draw on an OffscreenCanvas and hash the pixels there, so
+        // the phone's canvas, GPU and audio travel with its agent (build 81).
+        // Without them a worker read WebKit's own pixels, the same on every
+        // X-Silo. A book in device mode keeps the same canvas and audio noise a
+        // page gets, so its visitor ID does not change inside a worker.
+        if !silo.compatibilityMode && reportsPhone && claims {
+            let phone = UserAgentPool.profile(at: silo.userAgentIndex, variant: silo.variant)
+            workerParts.append(canvasPatch(phone))
+            workerParts.append(gpuPatch(phone))
+            workerParts.append(audioPatch(phone))
+            workerParts.append(hardwarePatch(phone))
+        } else if silo.deviceMode && claims {
+            let phone = UserAgentPool.profile(at: silo.userAgentIndex, variant: silo.variant)
+            workerParts.append(canvasPatch(phone))
+            workerParts.append(audioPatch(phone))
+        }
+        if let workerScript = assemble(workerParts) {
+            parts.append(workerPatch(source: workerScript))
+        }
+
+        return assemble(parts)
+    }
+
+    /// The script a plain web view gets while a site verifies the browser:
+    /// locale and time zone only. Nothing about the browser is invented, so a
+    /// check that compares the page with the request behind it finds them
+    /// agreeing. Locale stays the book's, which is what the Accept-Language
+    /// header still says, so a proxy keeps matching its country. The agent is
+    /// not touched here either: the web view is given this phone's own Safari
+    /// agent, so the page and the request carry one agent that names Safari on
+    /// this device instead of the app's web view.
+    static func plainScript(for silo: Silo) -> String? {
+        // The leak patches run with the privacy layer on or off (build #78):
+        // clipboard, plugins, WebRTC, the app bridge, the web view's tells and
+        // the persona clock and language. The layer switch controls only the
+        // phone claims: canvas, audio and storage.
+        let claims = silo.antiFingerprinting || silo.deviceMode
+        // A plain page still carries this book's own canvas and audio noise
+        // (build #49). Without it, every X-Silo that met a bot wall answered with
+        // WebKit's own canvas and audio - one device for all of them, whatever
+        // their address. The agent, the screen, the GPU and the cores stay
+        // WebKit's own, which is what a check compares.
+        let phone = UserAgentPool.profile(at: silo.userAgentIndex, variant: silo.variant)
+        var parts = [clipboardLock(), pluginPatch()]
+        if claims {
+            parts.append(canvasPatch(phone))
+            parts.append(audioPatch(phone))
+            // A memory-only X-Silo meets a bot wall too, and its store answers
+            // the free-space question with a quota of zero unless the answer is
+            // patched (build #62). Nothing about the phone is claimed here:
+            // only the disk.
+            if silo.isEphemeral { parts.append(storagePatch(phone, created: silo.createdAt)) }
+        }
+        if !reportsPhoneItself(silo) {
+            parts.append(localePatch(silo.localeIdentifier))
+            parts.append(timezonePatch(silo.timeZoneIdentifier, silo.localeIdentifier))
+        }
+        // The real address behind the proxy is not part of what is being
+        // verified, and it is the loudest VPN tell there is. Every X-Silo answers
+        // it closed (build #49): the switch that used to open it made every such
+        // X-Silo one device to a page.
+        parts.append(webRTCPatch())
+        // A bot wall is exactly where the app's own bridge is looked for, so the
+        // surface travels with the plain script too (build #51).
+        parts.append(Surface.bridge())
+        parts.append(Surface.tells(darkScheme: silo.variant % 2 == 0,
+                                   applePay: !silo.disableApplePay))
+        return assemble(parts)
+    }
+
+    /// The script a site's browser check is answered with: the phone this book
+    /// chose, and nothing else invented. The agent arrives in the request and
+    /// in the page as the same string, and the screen, the canvas, the GPU and
+    /// the core count stay exactly as WebKit built them. A check that compares
+    /// the page with the request behind it is therefore handed one coherent
+    /// browser - the phone the user picked - instead of a real browser wearing
+    /// a made-up phone's numbers, which is what it was catching out.
+    ///
+    /// Locale and time zone stay the book's own, matching the Accept-Language
+    /// header, so a proxy still lines up with its country.
+    ///
+    /// The one thing added is subtraction: a surface this book restricts is taken
+    /// away here too when the claimed release never had it. A check that reads
+    /// navigator.gpu on a page told iOS 18 must find the hole a real iPhone 18
+    /// has, not this engine's own hardware behind the agent.
+    static func agentScript(for silo: Silo) -> String? {
+        // Leak patches run with the privacy layer on or off (build #78);
+        // clipboard, plugins, WebRTC, the bridge, the surface tells and the
+        // persona clock and language are never the real phone's. The layer
+        // switch controls only the phone claims below.
+        let claims = silo.antiFingerprinting || silo.deviceMode
+        var parts = [clipboardLock(), pluginPatch()]
+        if silo.reportsSpoofedUserAgent {
+            parts.append(userAgentPatch(silo.userAgent))
+        }
+        if !reportsPhoneItself(silo) {
+            parts.append(localePatch(silo.localeIdentifier))
+            parts.append(timezonePatch(silo.timeZoneIdentifier, silo.localeIdentifier))
+        }
+        // A check is exactly where the real GPU is looked for, so the phone's
+        // canvas, GPU and audio travel with its agent here as well: a page
+        // handed an iPhone 15 agent must not hash this engine's own hardware.
+        if silo.reportsSpoofedUserAgent && claims {
+            let phone = UserAgentPool.profile(at: silo.userAgentIndex, variant: silo.variant)
+            parts.append(canvasPatch(phone))
+            parts.append(gpuPatch(phone))
+            parts.append(audioPatch(phone))
+            parts.append(hardwarePatch(phone))
+            parts.append(storagePatch(phone, created: silo.createdAt))
+        } else if silo.deviceMode && claims {
+            // The check is handed the same canvas and audio as the page, so its
+            // visitor ID is the one the book keeps for its whole life instead of
+            // changing at the moment it was asked.
+            let phone = UserAgentPool.profile(at: silo.userAgentIndex, variant: silo.variant)
+            parts.append(canvasPatch(phone))
+            parts.append(audioPatch(phone))
+        }
+        // A browser check is where the address behind the proxy is most likely
+        // to be read out of ICE, so the guard travels with it.
+        parts.append(webRTCPatch())
+        let claimed = claimedRelease(for: silo)
+        if silo.disableWebGPU { parts.append(webGPUPatch(claimedIOS: claimed.major)) }
+        if silo.disableWebTransport { parts.append(webTransportPatch(claimedIOS: claimed)) }
+        // A check is handed the same surface a page is (build #51).
+        parts.append(Surface.bridge())
+        parts.append(Surface.tells(darkScheme: silo.variant % 2 == 0,
+                                   applePay: !silo.disableApplePay))
+        return assemble(parts)
+    }
+
+    /// Makes every same-origin worker run the persona script first (build #62).
+    ///
+    /// A worker is a second global with its own `navigator`, so leaving it alone
+    /// let a page read this app's agent, cores, language and clock out of a
+    /// worker while the top frame showed the phone. The wrapper fetches the
+    /// worker's script, puts `source` in front of it, and builds the worker from
+    /// that blob. A cross-origin or unreachable script falls back to the native
+    /// constructor, so nothing that worked before stops working.
+    ///
+    /// The fetched script is read synchronously: a Worker must exist when the
+    /// call returns, so an asynchronous fetch would change what the page sees.
+    private static func workerPatch(source: String) -> String {
+        // Escaped before the literal, because the checker in Tools/ reads only a
+        // simple interpolation and a call with an argument is not one.
+        let escaped = jsString(source)
+        return """
+        (function () {
+          try {
+            var W = window;
+            var source = "\(escaped)";
+            // Only a script this page may read can be read: a worker already
+            // has to be same-origin by the engine's own rule. Blob and data
+            // workers are read too (build 80): their text is in the page.
+            var fetchable = function (url) {
+              try {
+                var resolved = new URL(String(url && url.href ? url.href : url), location.href);
+                if (resolved.protocol === "blob:" || resolved.protocol === "data:") {
+                  return resolved.href;
+                }
+                if (resolved.protocol !== "http:" && resolved.protocol !== "https:") { return null; }
+                if (resolved.origin !== location.origin) { return null; }
+                return resolved.href;
+              } catch (e) { return null; }
+            };
+            // A module's relative imports resolve against its own address; in a
+            // blob those specifiers have no base, so they are made absolute
+            // against the script's original URL (build 80).
+            var absolutize = function (code, base) {
+              var fix = function (specifier) {
+                try { return new URL(specifier, base).href; } catch (e) { return specifier; }
+              };
+              code = code.replace(/(\\b(?:import|export)\\b[^"';]*?\\bfrom\\s*)(["'])((?:[.][.]?)?[/][^"']*)\\2/g,
+                function (match, head, quote, specifier) {
+                  return head + quote + fix(specifier) + quote;
+                });
+              code = code.replace(/(\\bimport\\s*\\(\\s*)(["'])((?:[.][.]?)?[/][^"']*)\\2(\\s*\\))/g,
+                function (match, head, quote, specifier, tail) {
+                  return head + quote + fix(specifier) + quote + tail;
+                });
+              code = code.replace(/(\\bimport\\s*)(["'])((?:[.][.]?)?[/][^"']*)\\2/g,
+                function (match, head, quote, specifier) {
+                  return head + quote + fix(specifier) + quote;
+                });
+              return code;
+            };
+            var patched = function (url, isModule) {
+              try {
+                var request = new XMLHttpRequest();
+                request.open("GET", url, false);
+                request.send(null);
+                var okStatus = (request.status >= 200 && request.status < 300)
+                  || (request.status === 0 && /^(blob|data):/.test(url));
+                if (!okStatus) { return null; }
+                var body = request.responseText || "";
+                if (!body) { return null; }
+                if (isModule) { body = absolutize(body, url); }
+                // `window` is the worker's own global here, so every reference
+                // in the persona script reaches it without one being added to
+                // the worker's scope for a page to find later.
+                var text = "(function (window) { " + source + " })(self); " + body;
+                return URL.createObjectURL(new Blob([text], { type: "text/javascript" }));
+              } catch (e) { return null; }
+            };
+            var wrap = function (Native, name) {
+              if (typeof Native !== "function") { return; }
+              var Patched = function (url, options) {
+                try {
+                  var isModule = !!(options && options.type === "module");
+                  var target = fetchable(url);
+                  if (target) {
+                    var blob = patched(target, isModule);
+                    if (blob) {
+                      try { return new Native(blob, options); } catch (e) {}
+                    }
+                  }
+                } catch (e) {}
+                return new Native(url, options);
+              };
+              try { Object.defineProperty(Patched, "name", { value: name, configurable: true }); } catch (e) {}
+              try { Object.defineProperty(Patched, "length", { value: Native.length, configurable: true }); } catch (e) {}
+              // The native prototype, so a worker is still an instance of the
+              // constructor the page reads, and the class it says it is.
+              try {
+                Object.defineProperty(Patched, "prototype",
+                  { value: Native.prototype, writable: false, enumerable: false, configurable: false });
+              } catch (e) {}
+              try { fakes.set(Patched, "function " + name + "() { [native code] }"); } catch (e) {}
+              try { W[name] = Patched; } catch (e) {}
+            };
+            wrap(W.Worker, "Worker");
+            wrap(W.SharedWorker, "SharedWorker");
+            // A service worker is a global with no injection point, so while the
+            // persona script runs, registering one is refused (build 80). A
+            // page that checks the promise gets a rejection; nothing it stored
+            // can then run unpatched.
+            try {
+              var container = W.navigator && W.navigator.serviceWorker;
+              if (container && typeof container.register === "function") {
+                var NativeRegister = container.register;
+                var RefusedRegister = function () {
+                  try {
+                    return Promise.reject(new DOMException("The operation is insecure.", "SecurityError"));
+                  } catch (e) {
+                    return Promise.reject(new Error("Service worker registration is not available."));
+                  }
+                };
+                try { Object.defineProperty(RefusedRegister, "length", { value: NativeRegister.length, configurable: true }); } catch (e) {}
+                try { fakes.set(RefusedRegister, "function register() { [native code] }"); } catch (e) {}
+                try {
+                  Object.defineProperty(container, "register",
+                    { value: RefusedRegister, configurable: true, writable: true });
+                } catch (e) {}
+              }
+            } catch (e) {}
+          } catch (e) {}
+        })();
+        """
+    }
+
+    /// A Swift string as a JavaScript string literal: a script embedded in a
+    /// script has to survive its own quotes, backslashes and line breaks.
+    private static func jsString(_ text: String) -> String {
+        var out = ""
+        out.reserveCapacity(text.count + text.count / 4)
+        for scalar in text.unicodeScalars {
+            switch scalar {
+            case "\\": out += "\\\\"
+            case "\"": out += "\\\""
+            case "\n": out += "\\n"
+            case "\r": out += "\\r"
+            case "\t": out += "\\t"
+            case "\u{2028}": out += "\\u2028"
+            case "\u{2029}": out += "\\u2029"
+            default: out.unicodeScalars.append(scalar)
+            }
+        }
+        return out
+    }
+
+    /// Joins the parts into one script: the helper function first, every part
+    /// next, and the closing of that function last. No parts means no script, so
+    /// a page that is not patched gets nothing of ours to read.
+    private static func assemble(_ parts: [String]) -> String? {
+        let body = parts.filter { !$0.isEmpty }.joined(separator: "\n")
+        guard !body.isEmpty else { return nil }
+        return header() + "\n" + body + "\n})();"
+    }
+
+    /// True when the persona a page is about to get is the phone's own, so the
+    /// locale and time zone patches would only rewrite `Intl` to the values it
+    /// already returns. This holds in device mode on the phone's own connection.
+    /// Every other persona — an exit country's, or the fixed neutral one — is
+    /// not the phone's, so the patches run (builds #104, #78).
+    private static func reportsPhoneItself(_ silo: Silo) -> Bool {
+        guard silo.timeZoneIdentifier == TimeZone.current.identifier else { return false }
+        let phone = RegionMap.devicePersona
+        return silo.localeIdentifier == phone.locale
+            || silo.localeIdentifier == Locale.current.identifier
+    }
+
+    /// The iOS release the page is told this browser runs: the pool entry's when
+    /// the agent is spoofed, this device's own when it is not. Capability answers
+    /// are read from it, so the page never meets an API its claimed phone would
+    /// not have, and never loses one it would.
+    private static func claimedRelease(for silo: Silo) -> (major: Int, minor: Int) {
+        if silo.reportsSpoofedUserAgent {
+            return UserAgentPool.iosRelease(in: silo.userAgent)
+        }
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        return (version.majorVersion, version.minorVersion)
+    }
+
+    // MARK: - Pieces
+
+    /// Opens the one function every part of the script runs in, and installs the
+    /// helpers that keep a patched function looking native: one that prints its
+    /// own source is the easiest way to see that a browser was edited, so each
+    /// replacement is registered as "[native code]", and the toString that
+    /// reports it is registered too.
+    ///
+    /// The helpers are local. A page that lists the symbols and the properties
+    /// of window finds nothing: no helper, no name. The assemble step closes
+    /// this function after the last part.
+    private static func header() -> String {
+        """
+        (function () {
+          var fakes = new WeakMap();
+          var nativeToString = Function.prototype.toString;
+          // A native accessor or method is not a constructor: it has no own
+          // prototype property, and a plain function does, so
+          // hasOwnProperty("prototype") saw through every replacement. Each one
+          // is rebuilt here as a method of a throwaway object, which carries no
+          // prototype, is not constructable, and still receives the page's this.
+          var shape = function (body) {
+            return { call() { return body.apply(this, arguments); } }.call;
+          };
+          var mask = function (fn, name, length) {
+            try {
+              if (typeof fn !== "function") { return fn; }
+              var shaped = shape(fn);
+              fakes.set(shaped, "function " + (name || "anonymous") + "() { [native code] }");
+              try { Object.defineProperty(shaped, "name", { value: name || "", configurable: true }); } catch (e) {}
+              try {
+                Object.defineProperty(shaped, "length",
+                  { value: typeof length === "number" ? length : fn.length, configurable: true });
+              } catch (e) {}
+              return shaped;
+            } catch (e) {}
+            return fn;
+          };
+          var toString = function () {
+            try {
+              var fake = fakes.get(this);
+              if (fake) { return fake; }
+            } catch (e) {}
+            return nativeToString.apply(this, arguments);
+          };
+          toString = mask(toString, "toString");
+          fakes.set(nativeToString, "function toString() { [native code] }");
+          Function.prototype.toString = toString;
+          var define = function (target, name, value) {
+            try {
+              var getter = mask(function () { return value; }, "get " + name);
+              Object.defineProperty(target, name, { get: getter, configurable: true, enumerable: true });
+            } catch (e) {}
+          };
+          var replace = function (target, name, method) {
+            try {
+              var descriptor = Object.getOwnPropertyDescriptor(target, name);
+              // The length is the native one: a page reads getImageData.length
+              // as 4, and a replacement written without parameters answers 0.
+              var length = descriptor && typeof descriptor.value === "function" ? descriptor.value.length : undefined;
+              method = mask(method, name, length);
+              if (descriptor && descriptor.get) {
+                Object.defineProperty(target, name, { get: method, configurable: true, enumerable: descriptor.enumerable });
+              } else {
+                target[name] = method;
+              }
+            } catch (e) {}
+            return method;
+          };
+          var assign = function (target, name, value) {
+            try {
+              var existing = Object.getOwnPropertyDescriptor(target, name);
+              var length = existing && typeof existing.value === "function" ? existing.value.length : undefined;
+              if (typeof value === "function") { value = mask(value, name, length); }
+              Object.defineProperty(target, name, { value: value, writable: true, configurable: true, enumerable: true });
+            } catch (e) {}
+            return value;
+          };
+          var windowProto = function () {
+            try { return Object.getPrototypeOf(window) || window; } catch (e) { return window; }
+          };
+          // A constructor has to stay one: a page runs new on it. It keeps the
+          // native prototype, fixed and not writable, the way a built-in
+          // constructor does.
+          var keepConstructor = function (fn, name, proto) {
+            try { Object.defineProperty(fn, "name", { value: name, configurable: true }); } catch (e) {}
+            try {
+              Object.defineProperty(fn, "prototype", { value: proto, writable: false, enumerable: false, configurable: false });
+            } catch (e) {}
+            return fn;
+          };
+          var tool = { mask: mask, define: define, replace: replace, assign: assign, windowProto: windowProto, keepConstructor: keepConstructor };
+        """
+    }
+
+    /// A page cannot read the clipboard at all. The owner turned the reads off
+    /// outright in 49.5: every read is refused with the error Safari raises when
+    /// a read is not permitted, even when the page wrote that same text under a
+    /// tap in this X-Silo. Copy, cut and write are untouched, and text the user
+    /// pastes with their own finger into a field still goes in — that is the
+    /// user handing the text over, not a read by the app.
+    private static func clipboardLock() -> String {
+        """
+        (function () {
+          try {
+            var deny = function () {
+              return Promise.reject(new DOMException("Read permission denied.", "NotAllowedError"));
+            };
+            var readText = deny;
+            var read = deny;
+            if (window.Clipboard && Clipboard.prototype) {
+              tool.replace(Clipboard.prototype, "read", read);
+              tool.replace(Clipboard.prototype, "readText", readText);
+            }
+            var clipboard = navigator.clipboard;
+            if (clipboard) {
+              tool.replace(clipboard, "read", read);
+              tool.replace(clipboard, "readText", readText);
+            }
+            // Asking for the read permission reports what a read reports, so a
+            // feature test and a real read agree with each other.
+            var permissions = navigator.permissions;
+            if (permissions && permissions.query) {
+              var query = permissions.query;
+              tool.replace(permissions, "query", function (descriptor) {
+                try {
+                  if (descriptor && descriptor.name === "clipboard-read") {
+                    // A real answer is a PermissionStatus: a plain object reads
+                    // as [object Object] where Safari reads
+                    // [object PermissionStatus]. The read is closed here, so the
+                    // answer is always denied, and a feature test and a real
+                    // read agree with each other.
+                    var state = "denied";
+                    var status = null;
+                    try {
+                      if (window.PermissionStatus && PermissionStatus.prototype) {
+                        status = Object.create(PermissionStatus.prototype);
+                      }
+                    } catch (e) { status = null; }
+                    if (!status) { status = {}; }
+                    try { Object.defineProperty(status, "state", { value: state, enumerable: true, configurable: true }); }
+                    catch (e) { status.state = state; }
+                    try { Object.defineProperty(status, "name", { value: "clipboard-read", enumerable: true, configurable: true }); }
+                    catch (e) { status.name = "clipboard-read"; }
+                    try { Object.defineProperty(status, Symbol.toStringTag, { value: "PermissionStatus", configurable: true }); } catch (e) {}
+                    if (!status.onchange) { try { status.onchange = null; } catch (e) {} }
+                    if (!status.addEventListener) {
+                      status.addEventListener = function () {};
+                      status.removeEventListener = function () {};
+                      status.dispatchEvent = function () { return true; };
+                    }
+                    return Promise.resolve(status);
+                  }
+                } catch (e) {}
+                return query.apply(this, arguments);
+              });
+            }
+            // The editing command is the other way to ask for a paste. It has no
+            // text to hand back here, so it stays refused.
+            if (window.Document && Document.prototype.execCommand) {
+              var execCommand = Document.prototype.execCommand;
+              tool.replace(Document.prototype, "execCommand", function (command) {
+                try {
+                  if (String(command).toLowerCase() === "paste") { return false; }
+                } catch (e) {}
+                return execCommand.apply(this, arguments);
+              });
+            }
+          } catch (e) {}
+        })();
+        """
+    }
+
+    /// The plugin list and the PDF flag, made to agree. The list is a fixed
+    /// table now: five PDF entries when the page can show a PDF inline, nothing
+    /// when it cannot, and no Safari produces an empty list with the flag on. An
+    /// app's web view can, so the flag is the one that moves, and only when the
+    /// two already disagree: nothing is claimed about a browser that agrees
+    /// with itself.
+    private static func pluginPatch() -> String {
+        """
+        (function () {
+          try {
+            var plugins = navigator.plugins;
+            if (plugins && plugins.length === 0 && navigator.pdfViewerEnabled === true) {
+              tool.define(Navigator.prototype, "pdfViewerEnabled", false);
+            }
+          } catch (e) {}
+        })();
+        """
+    }
+
+    private static func localePatch(_ locale: String) -> String {
+        let tag = locale.replacingOccurrences(of: "_", with: "-")
+        let language = tag.split(separator: "-").first.map(String.init) ?? "en"
+        return """
+        (function () {
+          try {
+            var tag = "\(tag)";
+            // Safari reports a preferred list, so a locale with a region is
+            // followed by its bare language, and a locale without one is alone.
+            var languages = tag === "\(language)" ? [tag] : [tag, "\(language)"];
+            // language is languages[0], as Safari reports it, and it matches
+            // the Accept-Language header the silo sends.
+            tool.define(Navigator.prototype, "language", tag);
+            // A fresh array per read, like the platform gives, so a page cannot
+            // change this book's answer by pushing into the last one.
+            Object.defineProperty(Navigator.prototype, "languages", {
+              get: tool.mask(function () { return languages.slice(); }, "get languages"),
+              configurable: true, enumerable: true
+            });
+            // Every Intl constructor takes the book's locale when the page
+            // names none, and reports it back from resolvedOptions (build 81).
+            // Before this, Collator, PluralRules and the rest answered with
+            // the phone's own locale on every X-Silo: one shared value that
+            // linked two books and disagreed with navigator.language.
+            var wrap = function (name) {
+              try {
+                var I = window.Intl;
+                var Native = I && I[name];
+                if (typeof Native !== "function") { return; }
+                var Wrapped = function (locales, options) {
+                  if (arguments.length === 0 || locales === undefined || locales === null) {
+                    return new Native(tag, options);
+                  }
+                  return new Native(locales, options);
+                };
+                tool.keepConstructor(Wrapped, name, Native.prototype);
+                try { Object.defineProperty(Wrapped, "length", { value: 0, configurable: true }); } catch (e) {}
+                try { Wrapped.supportedLocalesOf = Native.supportedLocalesOf; } catch (e) {}
+                try {
+                  Object.defineProperty(Native.prototype, "constructor",
+                    { value: Wrapped, writable: true, configurable: true });
+                } catch (e) {}
+                try {
+                  Object.defineProperty(I, name,
+                    { value: Wrapped, writable: true, configurable: true, enumerable: false });
+                } catch (e) {}
+                if (Native.prototype && Native.prototype.resolvedOptions) {
+                  var resolved = Native.prototype.resolvedOptions;
+                  tool.replace(Native.prototype, "resolvedOptions", function () {
+                    var options = resolved.apply(this, arguments);
+                    try { options.locale = tag; } catch (e) {}
+                    return options;
+                  });
+                }
+              } catch (e) {}
+            };
+            var names = ["DateTimeFormat", "NumberFormat", "Collator", "PluralRules",
+                         "RelativeTimeFormat", "ListFormat", "DisplayNames", "Segmenter"];
+            for (var n = 0; n < names.length; n += 1) { wrap(names[n]); }
+            // The locale methods take the book's language too when the page
+            // names none (build 81): before this, Number, BigInt, Array and
+            // String formatting read the phone's real locale.
+            var localize = function (target, name) {
+              try {
+                var method = target && target[name];
+                if (typeof method !== "function") { return; }
+                tool.replace(target, name, function () {
+                  var args = Array.prototype.slice.call(arguments);
+                  if (args.length === 0) { args.push(tag); }
+                  else if (args[0] === undefined || args[0] === null) { args[0] = tag; }
+                  return method.apply(this, args);
+                });
+              } catch (e) {}
+            };
+            localize(window.String && String.prototype, "toLocaleLowerCase");
+            localize(window.String && String.prototype, "toLocaleUpperCase");
+            localize(window.Number && Number.prototype, "toLocaleString");
+            localize(window.BigInt && BigInt.prototype, "toLocaleString");
+            localize(window.Array && Array.prototype, "toLocaleString");
+          } catch (e) {}
+        })();
+        """
+    }
+
+    /// The whole date surface, not just one number. WebKit answers the offset
+    /// and the resolved options from the phone's zone, and it answers
+    /// `toString`, `toTimeString`, the three locale methods and what a formatter
+    /// prints from that same zone: leaving one of them on the device zone gives
+    /// a browser whose clock disagrees with itself, which is a plainer tell than
+    /// the wrong zone would have been. Every one of them is answered from the
+    /// silo's zone here, so the clock a site reads is the clock of the country
+    /// its proxy exits in.
+    private static func timezonePatch(_ zone: String, _ locale: String) -> String {
+        let tag = locale.replacingOccurrences(of: "_", with: "-")
+        return """
+        (function () {
+          try {
+            var zone = "\(zone)";
+            var tag = "\(tag)";
+            // A worker has no `window`: the global object is `self`. Everything
+            // here that installs on the global goes through `scope`, so the
+            // clock a worker reports is the same clock the page reports.
+            var scope = (typeof window !== "undefined" && window) ? window
+                      : (typeof self !== "undefined" && self) ? self : this;
+            var nativeOffset = Date.prototype.getTimezoneOffset;
+            function zoneOffset(date) {
+              try {
+                var formatter = new Intl.DateTimeFormat("en-US", {
+                  timeZone: zone, hour12: false,
+                  year: "numeric", month: "2-digit", day: "2-digit",
+                  hour: "2-digit", minute: "2-digit", second: "2-digit"
+                });
+                var parts = {};
+                formatter.formatToParts(date).forEach(function (part) { parts[part.type] = part.value; });
+                var hour = parts.hour === "24" ? 0 : parseInt(parts.hour, 10);
+                var asUTC = Date.UTC(parseInt(parts.year, 10), parseInt(parts.month, 10) - 1,
+                                     parseInt(parts.day, 10), hour, parseInt(parts.minute, 10), parseInt(parts.second, 10));
+                return -Math.round((asUTC - date.getTime()) / 60000);
+              } catch (e) {
+                return null;
+              }
+            }
+            // An instant that, rendered by the phone's own rules, shows the wall
+            // clock the silo's zone would show. The native formatters then do
+            // the formatting, so the shape of the string stays Apple's.
+            function wall(date) {
+              var real = null;
+              try { real = nativeOffset.call(date); } catch (e) {}
+              var mine = zoneOffset(date);
+              if (real === null || mine === null || real === mine) { return null; }
+              return new Date(date.getTime() + (real - mine) * 60000);
+            }
+            function label(date) {
+              try {
+                var parts = new Intl.DateTimeFormat(tag, { timeZone: zone, timeZoneName: "long" }).formatToParts(date);
+                for (var i = 0; i < parts.length; i++) {
+                  if (parts[i].type === "timeZoneName") { return parts[i].value; }
+                }
+              } catch (e) {}
+              return "";
+            }
+            // "GMT+0100 (CET)", spelled the way Date.toString spells it.
+            function suffix(date) {
+              var mine = zoneOffset(date);
+              if (mine === null) { return null; }
+              var sign = mine <= 0 ? "+" : "-";
+              var abs = Math.abs(mine);
+              var hours = Math.floor(abs / 60);
+              var minutes = abs % 60;
+              var stamp = "GMT" + sign + (hours < 10 ? "0" : "") + hours + (minutes < 10 ? "0" : "") + minutes;
+              var name = label(date);
+              return name ? stamp + " (" + name + ")" : stamp;
+            }
+            tool.replace(Date.prototype, "getTimezoneOffset", function () {
+              var mine = zoneOffset(this);
+              return mine === null ? nativeOffset.call(this) : mine;
+            });
+            // The local getters read the same instant in the phone's zone, so
+            // they were the last way a page could ask what time it is here.
+            // Each one answers from the shifted instant `wall` already makes,
+            // so a page that asks the hour gets the hour `toString` shows.
+            var getters = ["getHours", "getMinutes", "getSeconds", "getDay",
+                           "getDate", "getMonth", "getFullYear", "getYear"];
+            getters.forEach(function (name) {
+              var nativeGet = Date.prototype[name];
+              if (typeof nativeGet !== "function") { return; }
+              tool.replace(Date.prototype, name, function () {
+                var moved = wall(this) || this;
+                return nativeGet.call(moved);
+              });
+            });
+            var nativeToString = Date.prototype.toString;
+            tool.replace(Date.prototype, "toString", function () {
+              // Same offset as the device: the wall clock is already right and
+              // only the zone name has to be corrected.
+              var moved = wall(this) || this;
+              var tail = suffix(this);
+              if (!tail) { return nativeToString.apply(this, arguments); }
+              try {
+                return nativeToString.call(moved).replace(/GMT[+-]\\d{4}( \\([^)]*\\))?$/, tail);
+              } catch (e) {
+                return nativeToString.apply(this, arguments);
+              }
+            });
+            var nativeTimeString = Date.prototype.toTimeString;
+            if (nativeTimeString) {
+              tool.replace(Date.prototype, "toTimeString", function () {
+                var moved = wall(this) || this;
+                var tail = suffix(this);
+                if (!tail) { return nativeTimeString.apply(this, arguments); }
+                try {
+                  return nativeTimeString.call(moved).replace(/GMT[+-]\\d{4}( \\([^)]*\\))?$/, tail);
+                } catch (e) {
+                  return nativeTimeString.apply(this, arguments);
+                }
+              });
+            }
+            // The locale methods take the same zone unless the page names one.
+            var shapes = {
+              toLocaleString: { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" },
+              toLocaleDateString: { year: "numeric", month: "numeric", day: "numeric" },
+              toLocaleTimeString: { hour: "numeric", minute: "numeric", second: "numeric" }
+            };
+            Object.keys(shapes).forEach(function (name) {
+              var original = Date.prototype[name];
+              if (!original) { return; }
+              tool.replace(Date.prototype, name, function (locales, options) {
+                try {
+                  var shape = {};
+                  var base = shapes[name];
+                  for (var key in base) { shape[key] = base[key]; }
+                  if (options) { for (var given in options) { shape[given] = options[given]; } }
+                  if (!shape.timeZone) { shape.timeZone = zone; }
+                  return new Intl.DateTimeFormat(locales, shape).format(this);
+                } catch (e) {
+                  return original.apply(this, arguments);
+                }
+              });
+            });
+            // A formatter asks the phone for its zone when the page does not name
+            // one, so the default answer is the silo's zone too.
+            if (typeof Intl !== "undefined" && Intl.DateTimeFormat) {
+              var NativeFormat = Intl.DateTimeFormat;
+              var ZonedFormat = function (locales, options) {
+                var shape = {};
+                try { if (options) { for (var key in options) { shape[key] = options[key]; } } } catch (e) {}
+                if (!shape.timeZone) { shape.timeZone = zone; }
+                return new NativeFormat(locales, shape);
+              };
+              // A formatter is a constructor, so it keeps one: the native
+              // prototype, a length of 0 as Safari reports, and its own name.
+              // The prototype points back at the wrapper, which is what a
+              // native formatter does; a wrapper that adopts the prototype but
+              // not the constructor is a shape a page can measure.
+              tool.keepConstructor(ZonedFormat, "DateTimeFormat", NativeFormat.prototype);
+              try { Object.defineProperty(ZonedFormat, "length", { value: 0, configurable: true }); } catch (e) {}
+              try { ZonedFormat.supportedLocalesOf = NativeFormat.supportedLocalesOf; } catch (e) {}
+              try {
+                Object.defineProperty(NativeFormat.prototype, "constructor",
+                  { value: ZonedFormat, writable: true, configurable: true });
+              } catch (e) {}
+              // A plain assignment keeps the property's own flags, so the
+              // formatter is not suddenly enumerable on Intl.
+              try { Intl.DateTimeFormat = ZonedFormat; } catch (e) {
+                try {
+                  Object.defineProperty(Intl, "DateTimeFormat",
+                    { value: ZonedFormat, writable: true, configurable: true, enumerable: false });
+                } catch (error) {}
+              }
+            }
+            if (typeof Intl !== "undefined" && Intl.DateTimeFormat && Intl.DateTimeFormat.prototype.resolvedOptions) {
+              var resolved = Intl.DateTimeFormat.prototype.resolvedOptions;
+              tool.replace(Intl.DateTimeFormat.prototype, "resolvedOptions", function () {
+                var options = resolved.apply(this, arguments);
+                try { options.timeZone = zone; } catch (e) {}
+                return options;
+              });
+            }
+            // Two holes were left by the surface above. `Date()` with no `new`
+            // formats the current time itself, and every string that names no
+            // zone is read as the phone's wall clock. Both are answered from
+            // the silo's zone here, and so is Temporal, which reads the zone
+            // from the engine and is reached by nothing else in this patch.
+            var NativeDate = Date;
+            var nativeParse = NativeDate.parse;
+            var shift = function (date) {
+              var real = null;
+              try { real = nativeOffset.call(date); } catch (e) {}
+              var mine = zoneOffset(date);
+              if (real === null || mine === null) { return 0; }
+              return (real - mine) * 60000;
+            };
+            // A string that names no zone is the local wall clock, which is what
+            // WebKit reads it as. A date alone is UTC by the language rule, and a
+            // string that names a zone is already an instant.
+            var isLocalText = function (text) {
+              if (typeof text !== "string") { return false; }
+              var trimmed = text.replace(/^\\s+|\\s+$/g, "");
+              if (/^\\d{4}-\\d{2}-\\d{2}$/.test(trimmed)) { return false; }
+              if (/(Z|GMT|UTC)$/i.test(trimmed)) { return false; }
+              if (/[+-]\\d{2}:?\\d{2}$/.test(trimmed)) { return false; }
+              if (/ [A-Z]{3,5}$/.test(trimmed)) { return false; }
+              return true;
+            };
+            var personaParse = function (text) {
+              var value = nativeParse.call(NativeDate, text);
+              if (value !== value || !isLocalText(text)) { return value; }
+              return value - shift(new NativeDate(value));
+            };
+            // `new Date(year, month, ...)` is a wall clock too, and moves the
+            // same way: the persona's clock for that hour, not the phone's.
+            var personaInstant = function (args) {
+              var made = new NativeDate(args[0], args[1],
+                args.length > 2 ? args[2] : 1,
+                args.length > 3 ? args[3] : 0,
+                args.length > 4 ? args[4] : 0,
+                args.length > 5 ? args[5] : 0,
+                args.length > 6 ? args[6] : 0);
+              return made.getTime() - shift(made);
+            };
+            // A Proxy keeps the engine's own constructor behind it, so `new
+            // Date`, `instanceof Date`, `Date.now` and `Date.UTC` are untouched
+            // and the function still prints as native code; only the calls that
+            // read the zone are answered differently.
+            var DateProxy = new Proxy(NativeDate, {
+              apply: function () {
+                return String(new NativeDate());
+              },
+              construct: function (target, args, newTarget) {
+                if (args.length === 1 && typeof args[0] === "string") {
+                  return Reflect.construct(NativeDate, [personaParse(args[0])], newTarget);
+                }
+                if (args.length > 1) {
+                  var moved = personaInstant(args);
+                  if (moved === moved) { return Reflect.construct(NativeDate, [moved], newTarget); }
+                }
+                return Reflect.construct(NativeDate, args, newTarget);
+              }
+            });
+            tool.replace(NativeDate, "parse", function (text) {
+              return personaParse(text);
+            });
+            try {
+              Object.defineProperty(NativeDate.prototype, "constructor",
+                { value: DateProxy, writable: true, configurable: true });
+            } catch (e) {}
+            try { scope.Date = DateProxy; } catch (e) {
+              try {
+                Object.defineProperty(scope, "Date",
+                  { value: DateProxy, writable: true, configurable: true });
+              } catch (error) {}
+            }
+            try {
+              if (typeof Temporal === "object" && Temporal && Temporal.Now) {
+                tool.replace(Temporal.Now, "timeZoneId", function () { return zone; });
+                ["zonedDateTimeISO", "plainDateTimeISO", "plainDateISO",
+                 "plainTimeISO"].forEach(function (name) {
+                  var nativeNow = Temporal.Now[name];
+                  if (typeof nativeNow !== "function") { return; }
+                  tool.replace(Temporal.Now, name, function (given) {
+                    return nativeNow.call(Temporal.Now, given === undefined ? zone : given);
+                  });
+                });
+              }
+            } catch (e) {}
+          } catch (e) {}
+        })();
+        """
+    }
+
+    private static func userAgentPatch(_ agent: String) -> String {
+        """
+        (function () {
+          try {
+            var agent = "\(agent)";
+            tool.define(Navigator.prototype, "userAgent", agent);
+            tool.define(Navigator.prototype, "appVersion", agent.replace("Mozilla/", ""));
+            tool.define(Navigator.prototype, "vendor", "Apple Computer, Inc.");
+            tool.define(Navigator.prototype, "platform", "iPhone");
+            tool.define(Navigator.prototype, "maxTouchPoints", 5);
+          } catch (e) {}
+        })();
+        """
+    }
+
+    /// Canvas readback is where a phone's GPU shows through, and an image that
+    /// changes between two reads is itself a fingerprint. The noise comes from a
+    /// sequence seeded with this unit's own seed and restarted on every read, so
+    /// the same page always gets the same image and two books get different ones.
+    /// OffscreenCanvas is patched the same way: a page that hashes one and not
+    /// the other would otherwise catch the difference.
+    ///
+    /// How much of the picture moves, and by how many steps, comes from the
+    /// unit too: 40% to 95% of the pixels, six to twenty-four steps (build #58).
+    /// Build #50 used 8% to 27% and one to three, which left the closest two
+    /// variants agreeing on 93% of their pixels; build #56 used 55% to 65% and
+    /// five to seven. The wider range is what makes one X-Silo a light haze over
+    /// the picture and the next a heavy one.
+    ///
+    /// Two things make the distance real. The step moves **up or down** per
+    /// pixel instead of only up: with an upward-only step every variant walked
+    /// white to 254 and stopped, so all of them agreed on every bright pixel,
+    /// while a signed step keeps one variant at 255 and takes the other to
+    /// 255−n. And the sequence is a 32-bit xorshift, not the linear one it used
+    /// to be — see the note in the literal. All three channels move on the same
+    /// pixel, but not by the same amount: the green and blue ones add the unit's
+    /// own tint (build #57), so two X-Silos of one model differ in colour as well
+    /// as in brightness, the way two real panels do.
+    private static func canvasPatch(_ phone: UserAgentPool.DeviceProfile) -> String {
+        """
+        (function () {
+          try {
+            var seed = \(phone.canvasSeed) + 1;
+            // The sequence used to be a linear congruential step on a double,
+            // `state * 1103515245 + 12345`. That product is 2.4e18, past the
+            // 9e15 a double holds exactly, so the low bits were rounded away and
+            // every seed collapsed onto one short cycle: two variants produced
+            // the same noise shifted by a pixel, which is why 400 distinct hashes
+            // still looked like one device. This is a 32-bit xorshift, exact in
+            // doubles, seeded through a mixing step so neighbouring seeds start
+            // far apart on a cycle of 2^32 - 1.
+            var mix = function (x) {
+              x = (x ^ (x >>> 16)) >>> 0;
+              x = Math.imul(x, 0x7feb352d) >>> 0;
+              x = (x ^ (x >>> 15)) >>> 0;
+              x = Math.imul(x, 0x846ca68b) >>> 0;
+              return (x ^ (x >>> 16)) >>> 0;
+            };
+            var start = mix(seed) || 1;
+            var state = start;
+            var density = \(phone.canvasDensityPercent) / 100;
+            var delta = \(phone.canvasStep);
+            var tint = \(phone.canvasTint);
+            var next = function () {
+              state ^= state << 13;
+              state >>>= 0;
+              state ^= state >>> 17;
+              state ^= state << 5;
+              state >>>= 0;
+              return state / 4294967296;
+            };
+            var move = function (value, sign, amount) {
+              if (value >= 255) { return sign < 0 ? 255 - amount : 255; }
+              if (value <= 0) { return sign > 0 ? amount : 0; }
+              var moved = value + sign * amount;
+              if (moved < 0) { return 0; }
+              if (moved > 255) { return 255; }
+              return moved;
+            };
+            var noise = function (image) {
+              try {
+                state = start;
+                var data = image.data;
+                for (var i = 0; i < data.length; i += 4) {
+                  if (next() < density) {
+                    var sign = next() < 0.5 ? -1 : 1;
+                    data[i] = move(data[i], sign, delta);
+                    data[i + 1] = move(data[i + 1], sign, delta + tint);
+                    data[i + 2] = move(data[i + 2], sign, delta + tint + tint);
+                  }
+                }
+              } catch (e) {}
+              return image;
+            };
+            // The same noise on a raw pixel buffer, for the readbacks that do
+            // not hand back an ImageData.
+            var noiseBytes = function (data, stride, channels) {
+              try {
+                state = start;
+                for (var i = 0; i + channels <= data.length; i += stride) {
+                  if (next() < density) {
+                    var sign = next() < 0.5 ? -1 : 1;
+                    for (var c = 0; c < channels; c += 1) { data[i + c] = move(data[i + c], sign, delta + tint * c); }
+                  }
+                }
+              } catch (e) {}
+            };
+            if (window.CanvasRenderingContext2D) {
+              var getImageData = CanvasRenderingContext2D.prototype.getImageData;
+              if (getImageData) {
+                tool.replace(CanvasRenderingContext2D.prototype, "getImageData", function () {
+                  return noise(getImageData.apply(this, arguments));
+                });
+              }
+            }
+            if (window.OffscreenCanvasRenderingContext2D) {
+              var offscreen = OffscreenCanvasRenderingContext2D.prototype.getImageData;
+              if (offscreen) {
+                tool.replace(OffscreenCanvasRenderingContext2D.prototype, "getImageData", function () {
+                  return noise(offscreen.apply(this, arguments));
+                });
+              }
+            }
+            if (window.HTMLCanvasElement) {
+              var toDataURL = HTMLCanvasElement.prototype.toDataURL;
+              if (toDataURL) {
+                tool.replace(HTMLCanvasElement.prototype, "toDataURL", function () {
+                  try {
+                    var copy = document.createElement("canvas");
+                    copy.width = this.width;
+                    copy.height = this.height;
+                    var context = copy.getContext("2d");
+                    context.drawImage(this, 0, 0);
+                    var image = getImageData.call(context, 0, 0, copy.width, copy.height);
+                    noise(image);
+                    context.putImageData(image, 0, 0);
+                    return toDataURL.apply(copy, arguments);
+                  } catch (e) {
+                    return toDataURL.apply(this, arguments);
+                  }
+                });
+              }
+              var toBlob = HTMLCanvasElement.prototype.toBlob;
+              if (toBlob) {
+                tool.replace(HTMLCanvasElement.prototype, "toBlob", function (callback) {
+                  try {
+                    var copy = document.createElement("canvas");
+                    copy.width = this.width;
+                    copy.height = this.height;
+                    var context = copy.getContext("2d");
+                    context.drawImage(this, 0, 0);
+                    var image = getImageData.call(context, 0, 0, copy.width, copy.height);
+                    noise(image);
+                    context.putImageData(image, 0, 0);
+                    return toBlob.apply(copy, arguments);
+                  } catch (e) {
+                    return toBlob.apply(this, arguments);
+                  }
+                });
+              }
+            }
+            // The other three readbacks return the same pixels by other routes,
+            // so one left alone would hand a page the true image and a
+            // contradiction with the noised one. readPixels is noised in place,
+            // and the two that return a bitmap are drawn through a copy first.
+            var gl = function (prototype) {
+              if (!prototype || !prototype.readPixels) { return; }
+              var readPixels = prototype.readPixels;
+              tool.replace(prototype, "readPixels", function (x, y, width, height, format, type, pixels) {
+                readPixels.apply(this, arguments);
+                try {
+                  if (pixels && pixels.BYTES_PER_ELEMENT === 1 && pixels.length) {
+                    var channels = format === 6408 ? 4 : (format === 6407 ? 3 : 1);
+                    noiseBytes(pixels, channels, Math.min(channels, 3));
+                  }
+                } catch (e) {}
+              });
+            };
+            gl(window.WebGLRenderingContext && WebGLRenderingContext.prototype);
+            gl(window.WebGL2RenderingContext && WebGL2RenderingContext.prototype);
+            if (window.OffscreenCanvas && OffscreenCanvas.prototype.convertToBlob && offscreen) {
+              var convertToBlob = OffscreenCanvas.prototype.convertToBlob;
+              tool.replace(OffscreenCanvas.prototype, "convertToBlob", function () {
+                try {
+                  var copy = new OffscreenCanvas(this.width, this.height);
+                  var context = copy.getContext("2d");
+                  context.drawImage(this, 0, 0);
+                  var image = offscreen.call(context, 0, 0, copy.width, copy.height);
+                  noise(image);
+                  context.putImageData(image, 0, 0);
+                  return convertToBlob.apply(copy, arguments);
+                } catch (e) {
+                  return convertToBlob.apply(this, arguments);
+                }
+              });
+            }
+            if (window.createImageBitmap) {
+              var nativeBitmap = window.createImageBitmap;
+              tool.assign(window, "createImageBitmap", function (source) {
+                try {
+                  var width = source && source.width;
+                  var height = source && source.height;
+                  if (width > 0 && height > 0) {
+                    var copy = document.createElement("canvas");
+                    copy.width = width;
+                    copy.height = height;
+                    var context = copy.getContext("2d");
+                    context.drawImage(source, 0, 0);
+                    var image = getImageData.call(context, 0, 0, width, height);
+                    noise(image);
+                    context.putImageData(image, 0, 0);
+                    var rest = Array.prototype.slice.call(arguments, 1);
+                    return nativeBitmap.apply(window, [copy].concat(rest));
+                  }
+                } catch (e) {}
+                return nativeBitmap.apply(window, arguments);
+              });
+            }
+          } catch (e) {}
+        })();
+        """
+    }
+
+    /// What WebKit reports about the GPU behind the phone the agent names. iOS
+    /// answers the debug-renderer query with the same two constants on every
+    /// iPhone — "Apple Inc." and "Apple GPU" — and keeps the extension that
+    /// exposes them, so a different vendor or a hidden extension is what makes a
+    /// spoofed iPhone look edited. The limits are the platform values for an
+    /// Apple A-series GPU, the same ones a real iPhone returns.
+    /// The GPU name of the phone, given only where the engine does not already
+    /// answer it (build 92).
+    ///
+    /// An iPhone's own WebKit already reports the Apple GPU, the vendor and the
+    /// limits below. Overwriting that with a table gave a spoofed browser the
+    /// one mismatch a deep read can see: the name it reports against the
+    /// hardware that actually draws its frames. So a value the engine gives is
+    /// kept, and the table is only a fallback for an answer that is empty or
+    /// generic.
+    private static func gpuPatch(_ phone: UserAgentPool.DeviceProfile) -> String {
+        let gpu = phone.gpu
+        return """
+        (function () {
+          try {
+            var keep = function (native, wanted) {
+              if (typeof wanted === "string") {
+                return (typeof native === "string" && native !== "" && native !== "WebKit WebGL") ? native : wanted;
+              }
+              return (typeof native === "number" && native > 0) ? native : wanted;
+            };
+            var limits = {
+              3379: \(gpu.maxTextureSize),
+              34024: \(gpu.maxRenderbufferSize),
+              36347: \(gpu.vertexUniforms),
+              36348: \(gpu.fragmentUniforms),
+              34930: \(gpu.textureUnits),
+              34076: \(gpu.cubeMapSize)
+            };
+            var patch = function (prototype) {
+              if (!prototype || !prototype.getParameter) { return; }
+              var getParameter = prototype.getParameter;
+              tool.replace(prototype, "getParameter", function (parameter) {
+                if (parameter === 37445) { return keep(getParameter.call(this, parameter), "\(gpu.vendor)"); }
+                if (parameter === 37446) { return keep(getParameter.call(this, parameter), "\(gpu.renderer)"); }
+                if (parameter === 3386) {
+                  var nativeViewport = getParameter.call(this, parameter);
+                  if (nativeViewport && nativeViewport.length === 2 && nativeViewport[0] > 0) { return nativeViewport; }
+                  return new Int32Array([\(gpu.maxViewport), \(gpu.maxViewport)]);
+                }
+                if (Object.prototype.hasOwnProperty.call(limits, parameter)) {
+                  return keep(getParameter.call(this, parameter), limits[parameter]);
+                }
+                return getParameter.apply(this, arguments);
+              });
+            };
+            patch(window.WebGLRenderingContext && WebGLRenderingContext.prototype);
+            patch(window.WebGL2RenderingContext && WebGL2RenderingContext.prototype);
+          } catch (e) {}
+        })();
+        """
+    }
+
+    /// The audio signature of the same phone. Two iPhones differ here only by the
+    /// float noise each one's hardware adds, so the offset is a seeded sequence
+    /// restarted on every read: stable for the book, different between books.
+    ///
+    /// The size of that offset is the unit's own, 4 to 23 millionths. The offset
+    /// is spread over the array rather than laid on every 89th sample: a flat
+    /// pattern of +1 and -1 on a fixed stride is a shape no microphone produces.
+    ///
+    /// The analyser is the small half of this. **The audio fingerprint every
+    /// library actually takes is one `OfflineAudioContext` render, summed**, and
+    /// until build #55 nothing touched it: every X-Silo answered with WebKit's own
+    /// render, so all of them shared one audio hash whatever their variant. That
+    /// is the reading the check page has always shown, and it is what the owner
+    /// saw. The render is now scaled by this unit's gain — a hundredth of a
+    /// percent either way (build 92, was ±30%, a spread no real phone produces)
+    /// — and shifted by the drift, so two variants never sum to the same value
+    /// and the hash of that sum is nowhere near its neighbour's. The gain is
+    /// applied to the buffer itself, once, so
+    /// `oncomplete`, the `complete` event and the promise all hand the page the
+    /// same shaped buffer, and a page that renders twice in one visit reads the
+    /// same numbers both times.
+    private static func audioPatch(_ phone: UserAgentPool.DeviceProfile) -> String {
+        """
+        (function () {
+          try {
+            var seed = \(phone.audioSeed);
+            var drift = \(phone.audioDriftMillionths) / 1000000;
+            var gain = \(phone.audioGainMillionths) / 1000000;
+            // The same 32-bit xorshift the canvas patch uses, for the same
+            // reason: a linear congruential step on a double rounds its low bits
+            // away and drops every seed onto one short cycle. See canvasPatch.
+            var mix = function (x) {
+              x = (x ^ (x >>> 16)) >>> 0;
+              x = Math.imul(x, 0x7feb352d) >>> 0;
+              x = (x ^ (x >>> 15)) >>> 0;
+              x = Math.imul(x, 0x846ca68b) >>> 0;
+              return (x ^ (x >>> 16)) >>> 0;
+            };
+            var start = mix(seed) || 1;
+            var state = start;
+            var next = function () {
+              state ^= state << 13;
+              state >>>= 0;
+              state ^= state >>> 17;
+              state ^= state << 5;
+              state >>>= 0;
+              return state / 4294967296;
+            };
+            var analyser = window.AnalyserNode && AnalyserNode.prototype;
+            if (analyser && analyser.getFloatFrequencyData) {
+              var floats = analyser.getFloatFrequencyData;
+              tool.replace(analyser, "getFloatFrequencyData", function (array) {
+                floats.apply(this, arguments);
+                try {
+                  state = start;
+                  for (var i = 0; i < array.length; i += 3) {
+                    array[i] = array[i] + (next() - 0.5) * drift;
+                  }
+                } catch (e) {}
+              });
+            }
+            if (analyser && analyser.getByteFrequencyData) {
+              var bytes = analyser.getByteFrequencyData;
+              tool.replace(analyser, "getByteFrequencyData", function (array) {
+                bytes.apply(this, arguments);
+                try {
+                  state = start;
+                  for (var i = 0; i < array.length; i += 3) {
+                    var value = array[i];
+                    array[i] = next() < 0.5 ? (value > 0 ? value - 1 : 0) : (value < 255 ? value + 1 : 255);
+                  }
+                } catch (e) {}
+              });
+            }
+            var Ctx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+            if (!Ctx || !Ctx.prototype) { return; }
+            var proto = Ctx.prototype;
+            // One book, one render: the buffer is shaped once however the page
+            // waits for it. A WeakSet keeps the mark off the buffer itself, so a
+            // page that lists its properties finds nothing of ours.
+            var touched = null;
+            try { touched = new WeakSet(); } catch (e) { touched = null; }
+            var seen = [];
+            var fresh = function (buffer) {
+              if (!buffer) { return false; }
+              if (touched) {
+                if (touched.has(buffer)) { return false; }
+                touched.add(buffer);
+                return true;
+              }
+              for (var i = 0; i < seen.length; i += 1) {
+                if (seen[i] === buffer) { return false; }
+              }
+              seen.push(buffer);
+              return true;
+            };
+            var perturb = function (buffer) {
+              try {
+                if (!fresh(buffer)) { return buffer; }
+                var channels = buffer.numberOfChannels;
+                for (var c = 0; c < channels; c += 1) {
+                  var data = buffer.getChannelData(c);
+                  state = seed + c * 7919;
+                  for (var i = 0; i < data.length; i += 1) {
+                    data[i] = data[i] * (1 + gain) + (next() - 0.5) * drift;
+                  }
+                }
+              } catch (e) {}
+              return buffer;
+            };
+            var settle = function (event) {
+              try { perturb(event && event.renderedBuffer); } catch (e) {}
+            };
+            var handlers = null;
+            try { handlers = new WeakMap(); } catch (e) { handlers = null; }
+            var wrap = function (handler) {
+              if (typeof handler !== "function" || !handlers) { return handler; }
+              var wrapped = function (event) {
+                settle(event);
+                return handler.apply(this, arguments);
+              };
+              try { handlers.set(wrapped, handler); } catch (e) {}
+              return wrapped;
+            };
+            var unwrap = function (handler) {
+              try { return (handlers && handlers.get(handler)) || handler; } catch (e) { return handler; }
+            };
+            var start = proto.startRendering;
+            if (typeof start === "function") {
+              tool.replace(proto, "startRendering", function () {
+                var answer = start.apply(this, arguments);
+                try {
+                  if (answer && typeof answer.then === "function") {
+                    return answer.then(function (buffer) { return perturb(buffer); });
+                  }
+                } catch (e) {}
+                return answer;
+              });
+            }
+            var descriptor = null;
+            try {
+              var node = proto;
+              while (node && !descriptor) {
+                descriptor = Object.getOwnPropertyDescriptor(node, "oncomplete");
+                node = Object.getPrototypeOf(node);
+              }
+            } catch (e) { descriptor = null; }
+            if (descriptor && descriptor.get && descriptor.set) {
+              var getComplete = descriptor.get;
+              var setComplete = descriptor.set;
+              try {
+                Object.defineProperty(proto, "oncomplete", {
+                  configurable: true,
+                  enumerable: descriptor.enumerable,
+                  get: tool.mask(function () { return unwrap(getComplete.call(this)); }, "get oncomplete"),
+                  set: tool.mask(function (handler) { setComplete.call(this, wrap(handler)); }, "set oncomplete")
+                });
+              } catch (e) {}
+            }
+            var listen = proto.addEventListener;
+            if (typeof listen === "function") {
+              tool.replace(proto, "addEventListener", function (type, handler, options) {
+                if (type === "complete") { handler = wrap(handler); }
+                return listen.call(this, type, handler, options);
+              });
+            }
+            var unlisten = proto.removeEventListener;
+            if (typeof unlisten === "function") {
+              tool.replace(proto, "removeEventListener", function (type, handler, options) {
+                if (type === "complete") { handler = unwrap(handler); }
+                return unlisten.call(this, type, handler, options);
+              });
+            }
+          } catch (e) {}
+        })();
+        """
+    }
+
+    /// The space a page is told it may use.
+    ///
+    /// This was left as the engine reports it until build #23, because the real
+    /// number follows free disk space and a fixed one would be a new tell. It is
+    /// patched now for a reason that outweighs that: the number WebKit returns
+    /// belongs to this app's share of the disk, not to a phone, so every book
+    /// answered with the same figure and named the app on every visit. Two real
+    /// phones differ here, by how full each one is.
+    ///
+    /// The answer still follows free space — this book's own share is taken off
+    /// the real number — so it moves when the disk moves. That share is not a
+    /// fixed figure either: it grows by 10 to 50 MB a day from the day the book
+    /// was made, in six-hour steps, so a book that is a month old reports the
+    /// space a phone a month fuller would have. A figure that never moved was
+    /// the one thing left that a page could catch by reading it twice, weeks
+    /// apart.
+    ///
+    /// Five rules keep it honest: never below what the page already holds plus
+    /// 512 MB, never below 1 GB, the same answer within one six-hour step, growth
+    /// capped at 90 GB, and nothing patched when the phone is not being spoofed.
+    private static func storagePatch(_ phone: UserAgentPool.DeviceProfile, created: Date) -> String {
+        let offset = UserAgentPool.storageOffsetBytes(phone, since: created)
+        return """
+        (function () {
+          try {
+            if (!window.StorageManager || !StorageManager.prototype.estimate) { return; }
+            var offset = \(offset);
+            var reserve = 536870912;
+            var floor = 1073741824;
+            var estimate = StorageManager.prototype.estimate;
+            tool.replace(StorageManager.prototype, "estimate", function () {
+              var result = estimate.apply(this, arguments);
+              try {
+                return result.then(function (value) {
+                  try {
+                    if (!value || typeof value.quota !== "number") { return value; }
+                    var usage = typeof value.usage === "number" ? value.usage : 0;
+                    var quota = Math.max(value.quota - offset, usage + reserve, floor);
+                    var answer = { quota: quota, usage: usage };
+                    if (value.details) { answer.details = value.details; }
+                    return answer;
+                  } catch (e) { return value; }
+                });
+              } catch (e) { return result; }
+            });
+          } catch (e) {}
+        })();
+        """
+    }
+
+    /// The core count of the chip inside that phone. Safari has no
+    /// deviceMemory, so defining one would expose a property no iPhone has.
+    private static func hardwarePatch(_ phone: UserAgentPool.DeviceProfile) -> String {
+        """
+        (function () {
+          try {
+            tool.define(Navigator.prototype, "hardwareConcurrency", \(phone.cores));
+            // doNotTrack is left alone: Safari reports null unless the user
+            // turned tracking protection on, and a "1" that no DNT header
+            // backs up is a mismatch a browser check can see.
+          } catch (e) {}
+        })();
+        """
+    }
+
+    /// WebRTC with the address discovery removed, and nothing else changed. The
+    /// constructor and the configuration the page passed stay exactly as WebKit
+    /// keeps them, because a page can read getConfiguration() back: an emptied
+    /// iceServers list was a plainer tell than the address it hid.
+    ///
+    /// An address only reaches a page in a candidate, so the candidates are
+    /// filtered instead. A connection keeps its mDNS host candidate - the .local
+    /// name iOS gives every page - and its relay candidates, and loses the ones
+    /// that carry a real address: server-reflexive and peer-reflexive
+    /// candidates, and any host candidate that names a literal IP. A call still
+    /// connects, the page reads its own settings back, and no address of this
+    /// phone or of its real network comes out of ICE.
+    private static func webRTCPatch() -> String {
+        """
+        (function () {
+          try {
+            var Native = window.RTCPeerConnection || window.webkitRTCPeerConnection;
+            if (!Native || !Native.prototype) { return; }
+            var keeps = function (candidate) {
+              try {
+                var text = String(candidate && candidate.candidate || "");
+                if (!text || text.indexOf(" typ ") < 0) { return true; }
+                if (text.indexOf(" typ relay") >= 0) { return true; }
+                if (text.indexOf(" typ host") >= 0) { return text.indexOf(".local") >= 0; }
+              } catch (e) {}
+              return false;
+            };
+            var filter = function (event) {
+              try {
+                if (event && event.candidate && !keeps(event.candidate)) { return null; }
+              } catch (e) {}
+              return event;
+            };
+            var wrap = function (handler) {
+              if (typeof handler !== "function") { return handler; }
+              var wrapped = function (event) {
+                var kept = filter(event);
+                if (kept) { return handler.call(this, kept); }
+              };
+              return tool.mask(wrapped, handler.name || "handleEvent");
+            };
+            var add = Native.prototype.addEventListener;
+            if (add) {
+              tool.replace(Native.prototype, "addEventListener", function (type, handler, options) {
+                if (type === "icecandidate") { return add.call(this, type, wrap(handler), options); }
+                return add.apply(this, arguments);
+              });
+            }
+            // A candidate reaches a page in the description as well as in an
+            // event, so the description is filtered too; getStats reports the
+            // same addresses, so those fields are cleared.
+            var newline = String.fromCharCode(10);
+            var scrub = function (description) {
+              try {
+                if (!description || !description.sdp) { return description; }
+                var kept = [];
+                var lines = description.sdp.split(newline);
+                for (var i = 0; i < lines.length; i++) {
+                  var line = lines[i];
+                  if (line.indexOf("a=candidate:") === 0) {
+                    var type = line.indexOf(" typ ") >= 0 ? line.split(" typ ")[1].split(" ")[0] : "";
+                    if (type !== "relay" && !(type === "host" && line.indexOf(".local") >= 0)) { continue; }
+                  }
+                  kept.push(line);
+                }
+                var sdp = kept.join(newline);
+                if (sdp === description.sdp) { return description; }
+                if (window.RTCSessionDescription) {
+                  return new RTCSessionDescription({ type: description.type, sdp: sdp });
+                }
+              } catch (e) {}
+              return description;
+            };
+            var describe = function (name) {
+              var descriptor = Object.getOwnPropertyDescriptor(Native.prototype, name);
+              if (!descriptor || !descriptor.get) { return; }
+              Object.defineProperty(Native.prototype, name, {
+                get: tool.mask(function () { return scrub(descriptor.get.call(this)); }, "get " + name),
+                configurable: true,
+                enumerable: descriptor.enumerable
+              });
+            };
+            describe("localDescription");
+            describe("currentLocalDescription");
+            var getStats = Native.prototype.getStats;
+            if (getStats) {
+              tool.replace(Native.prototype, "getStats", function () {
+                var answer = getStats.apply(this, arguments);
+                try {
+                  if (answer && answer.then) {
+                    return answer.then(function (report) {
+                      try {
+                        report.forEach(function (entry) {
+                          try {
+                            if (!entry || typeof entry !== "object") { return; }
+                            ["address", "ip", "addressUrl"].forEach(function (key) {
+                              if (entry[key]) { entry[key] = ""; }
+                            });
+                          } catch (e) {}
+                        });
+                      } catch (e) {}
+                      return report;
+                    });
+                  }
+                } catch (e) {}
+                return answer;
+              });
+            }
+            var descriptor = Object.getOwnPropertyDescriptor(Native.prototype, "onicecandidate");
+            if (descriptor && descriptor.get && descriptor.set) {
+              Object.defineProperty(Native.prototype, "onicecandidate", {
+                get: tool.mask(function () { return descriptor.get.call(this); }, "get onicecandidate"),
+                set: tool.mask(function (handler) {
+                  if (typeof handler !== "function") { return descriptor.set.call(this, handler); }
+                  return descriptor.set.call(this, wrap(handler));
+                }, "set onicecandidate"),
+                configurable: true,
+                enumerable: descriptor.enumerable
+              });
+            }
+          } catch (e) {}
+        })();
+        """
+    }
+
+    /// WebGPU as the claimed release actually has it. Safari shipped WebGPU in
+    /// 26.0 with it on by default; 17.4–18.7 had it behind a flag, which is off
+    /// for every ordinary visitor, and earlier releases never had it. Masking
+    /// the adapter to `null` described an iPhone with no GPU — something no
+    /// iPhone of any release is, and on a claimed iOS 26 phone the plainest
+    /// edited-browser signal there is for a fraud check that feature-tests.
+    /// So the claim decides: on 26 and later the real adapter stays, exactly as
+    /// the phone it names would answer, and before 26 the interface is absent,
+    /// exactly as Safari there answers.
+    private static func webGPUPatch(claimedIOS: Int) -> String {
+        // On 26 and later the native surface is the truthful one.
+        if claimedIOS >= 26 { return "" }
+        return """
+        (function () {
+          try {
+            try { delete Navigator.prototype.gpu; } catch (e) {}
+            try {
+              if ("gpu" in navigator) {
+                Object.defineProperty(navigator, "gpu", { value: undefined, configurable: true });
+              }
+            } catch (e) {}
+            // A build with the feature off does not expose its interfaces
+            // either, so the constructors go with the accessor.
+            ["GPU", "GPUAdapter", "GPUAdapterInfo", "GPUDevice", "GPUQueue", "GPUBuffer",
+             "GPUCommandEncoder", "GPUComputePassEncoder", "GPUComputePipeline",
+             "GPURenderPassEncoder", "GPURenderPipeline", "GPUSampler", "GPUShaderModule",
+             "GPUTexture", "GPUBindGroup", "GPUBindGroupLayout", "GPUPipelineLayout",
+             "GPUCanvasContext", "GPUError", "GPUOutOfMemoryError", "GPUValidationError",
+             "GPUDeviceLostInfo", "GPUInternalError"].forEach(function (name) {
+              try { delete window[name]; } catch (e) {}
+              if (name in window) { try { window[name] = undefined; } catch (e) {} }
+            });
+          } catch (e) {}
+        })();
+        """
+    }
+
+    /// WebTransport arrived with Safari 26.4. A page told a release before that one
+    /// loses the surface, because a real Safari then has no `WebTransport` at all —
+    /// that is the honest hole, not a rejection. From 26.4 the surface WebKit built
+    /// is left alone, so a session the page opens is served: a refusal is the one
+    /// answer no real Safari gives.
+    private static func webTransportPatch(claimedIOS: (major: Int, minor: Int)) -> String {
+        if claimedIOS.major > 26 || (claimedIOS.major == 26 && claimedIOS.minor >= 4) { return "" }
+        return """
+        (function () {
+          try {
+            ["WebTransport", "WebTransportError", "WebTransportBidirectionalStream",
+             "WebTransportDatagramDuplexStream", "WebTransportReceiveStream",
+             "WebTransportSendStream"].forEach(function (name) {
+              // A browser without the API has no property at all, so delete first
+              // and only fall back to an undefined value if the delete sticks.
+              try { delete window[name]; } catch (e) {}
+              if (name in window) { try { window[name] = undefined; } catch (e) {} }
+            });
+          } catch (e) {}
+        })();
+        """
+    }
+
+
+    /// Apple Pay as a phone with no card in Wallet answers it. The hardware
+    /// supports Apple Pay, so canMakePayments() is true - a false there told a
+    /// page the phone had no wallet at all, which no iPhone says. What is false
+    /// is the card question, and a session is refused the way a cardless phone
+    /// refuses one, so nothing can be paid and nothing about the device is
+    /// missing either.
+    private static func applePayPatch() -> String {
+        """
+        (function () {
+          try {
+            var Native = window.ApplePaySession;
+            if (!Native) { return; }
+            tool.replace(Native, "canMakePayments", function () { return true; });
+            if (Native.canMakePaymentsWithActiveCard) {
+              tool.replace(Native, "canMakePaymentsWithActiveCard", function () { return Promise.resolve(false); });
+            }
+            // Constructing a session is not what a phone with no card in
+            // Wallet refuses: the constructor succeeds and the payment does
+            // not, so a page that runs `new ApplePaySession(...)` in a feature
+            // test meets a phone instead of an edited browser (build #62).
+            var Refused = function (version, request) {
+              var session = null;
+              try { session = Object.create(Native.prototype); } catch (e) { session = {}; }
+              try {
+                Object.defineProperty(session, "sessionVersion",
+                  { value: version, writable: true, configurable: true, enumerable: false });
+              } catch (e) {}
+              session.begin = function () {
+                throw new DOMException("Apple Pay is not available.", "NotSupportedError");
+              };
+              session.abort = function () {};
+              session.completeMerchantValidation = function () {};
+              session.completePayment = function () {};
+              session.completePaymentMethodSelection = function () {};
+              session.completeShippingContactSelection = function () {};
+              session.completeShippingMethodSelection = function () {};
+              session.onerror = null;
+              session.oncancel = null;
+              session.onpaymentauthorized = null;
+              session.onshippingcontactselected = null;
+              session.onshippingmethodselected = null;
+              return session;
+            };
+            try { fakes.set(Refused, "function ApplePaySession() { [native code] }"); } catch (e) {}
+            // A constructor keeps its prototype, fixed to the native one.
+            tool.keepConstructor(Refused, "ApplePaySession", Native.prototype);
+            // The version helpers stay where a page expects them, so a feature
+            // test finds a whole ApplePaySession and only a payment is refused.
+            Object.getOwnPropertyNames(Native).forEach(function (name) {
+              if (name === "prototype" || name === "length" || name === "name" ||
+                  name === "caller" || name === "arguments") { return; }
+              try { Refused[name] = Native[name]; } catch (e) {}
+            });
+            try {
+              Object.defineProperty(Native.prototype, "constructor",
+                { value: Refused, writable: true, configurable: true });
+            } catch (e) {}
+            try {
+              Object.defineProperty(window, "ApplePaySession",
+                { value: Refused, writable: true, configurable: true, enumerable: true });
+            } catch (e) {}
+          } catch (e) {}
+        })();
+        """
+    }
+
+}

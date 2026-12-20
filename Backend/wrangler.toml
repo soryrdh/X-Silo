@@ -1,0 +1,29 @@
+# The account server for Books.
+#
+#   npx.cmd wrangler d1 execute silo --remote --file=schema.sql
+#   npx.cmd wrangler deploy
+#
+# Then put the address this prints into the account page of the app. The zone
+# gralb.de is already in this Cloudflare account, so the Worker also answers on
+# api.gralb.de once that hostname resolves.
+
+name = "silo-api"
+main = "src/worker.js"
+compatibility_date = "2025-09-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "silo"
+database_id = "16dbd008-e080-4bd3-a4c8-fa3316d08cc6"
+
+[[routes]]
+pattern = "api.gralb.de"
+custom_domain = true
+
+[vars]
+# Which web origins may read this server from a page. A comma-separated list
+# of exact origins, empty by default: the app uses no CORS, and an open origin
+# lets any site spend a visitor a sign-up. Example:
+#   ALLOWED_ORIGIN = "https://your-own-page.example"
+ALLOWED_ORIGIN = ""

@@ -1,0 +1,142 @@
+name: iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'X-Silo/**'
+      - 'Support/**'
+      - 'project.yml'
+      - 'Tools/**'
+      - '.github/workflows/ios.yml'
+
+jobs:
+  ipa:
+    # Two pools, one build. On 2026-12-14 GitHub answered every dispatch with
+    # "The job was not acquired by Runner of type hosted even after multiple
+    # attempts" and its own annotation named the reason: "Due to capacity
+    # constraints, jobs targeting macOS arm64 runners may experience longer
+    # queue times." The Intel pool was refused the same way four times in a
+    # row. Both legs queue at once, so whichever pool hands out a machine first
+    # makes the IPA; the other leg is cancelled and the run reads as failed,
+    # which is why the artifact is taken from the leg that finished. The device
+    # binary is arm64 either way (-sdk iphoneos).
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-26]
+    runs-on: ${{ matrix.os }}
+    # Needed to create the release and upload the IPA to it.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      # The release title is what a person reads on the releases page, so it
+      # carries the version Settings shows, read from the one place it is set.
+      # Build #57 shipped as "X-Silo 57" because this step did not exist.
+      - name: Read the version
+        id: version
+        run: |
+          version=$(sed -n 's/^ *MARKETING_VERSION: *"\(.*\)"/\1/p' project.yml | head -1)
+          if [ -z "$version" ]; then echo "no MARKETING_VERSION in project.yml"; exit 1; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # A typo in an injected script compiles fine and only fails on a page, so
+      # the JavaScript is parsed before anything is built. The check lives in
+      # Tools/ and is described in AGENTS.md.
+      - name: Check the injected JavaScript parses
+        run: node Tools/check-injected-js.mjs
+
+      # A WebKit content blocker cannot name a path, so a rule like
+      # `||github.com/some/stats` can only be dropped. Build #53 shortened those
+      # to the host instead, which blocked github.com, jsdelivr.net, amazon.com
+      # and 4,900 more whole, and pages stopped loading fully. This check runs
+      # the converter on the shapes the lists contain, and refuses a shipped
+      # file that carries a widened host.
+      - name: Check the bundled rule list never widens a rule
+        run: node Tools/lists.test.mjs
+
+      # Every X-Silo must answer with its own audio reading. Until build #55 no
+      # patch touched the OfflineAudioContext render a page actually hashes, so
+      # every variant shared WebKit's own value. This runs the injected audio
+      # patch against a fake WebKit and refuses a pool where two variants sum to
+      # the same audio.
+      - name: Check no two variants share an audio reading
+        run: node Tools/audio.test.mjs
+
+      # And the same for the canvas. Build #55 shipped 400 distinct canvas hashes
+      # while the closest two variants still agreed on 96% of their pixels: the
+      # sequence was a linear one on a double, whose rounded low bits dropped
+      # every seed onto one short cycle, so two variants came out a pixel apart.
+      - name: Check no two variants share a canvas reading
+        run: node Tools/canvas.test.mjs
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate the Xcode project
+        run: xcodegen generate
+
+      - name: Build for a real device, unsigned
+        run: |
+          xcodebuild \
+            -project X-Silo.xcodeproj \
+            -scheme X-Silo \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package the IPA
+        run: |
+          APP="build/Build/Products/Release-iphoneos/X-Silo.app"
+          if [ ! -d "$APP" ]; then
+            echo "The app bundle was not produced:"
+            ls -R build/Build/Products || true
+            exit 1
+          fi
+          rm -rf Payload X-Silo-unsigned.ipa
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry X-Silo-unsigned.ipa Payload
+          ls -lh X-Silo-unsigned.ipa
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: X-Silo-unsigned-ipa-${{ matrix.os }}
+          path: X-Silo-unsigned.ipa
+          if-no-files-found: error
+
+      # A release outlives the workflow artifact (which expires), so the IPA keeps
+      # a permanent download link. The newest build is always the "Latest" release,
+      # so this URL never changes:
+      #   https://github.com/aloayeigueh-stack/X-Silo/releases/latest/download/X-Silo-unsigned.ipa
+      - name: Publish the IPA as a release
+        # One leg publishes, so two machines cannot race for the same tag.
+        if: matrix.os == 'macos-15-intel'
+        uses: softprops/action-gh-release@v2
+        with:
+          # A repository counts its own runs from 1, so a fresh or mirrored repo
+          # would tag its first build "build-1" and fall out of the build series.
+          # A repo that carries a BUILD_NUMBER variable (the release number this
+          # build belongs to) tags with it; one without keeps the run number.
+          tag_name: build-${{ vars.BUILD_NUMBER || github.run_number }}
+          # The build number first, then the version Settings shows: a mirror
+          # that has run a hundred jobs would otherwise label this build with an
+          # unrelated number (run #22 shipped build 56 on 2026-12-12).
+          name: X-Silo ${{ steps.version.outputs.version }} (build ${{ vars.BUILD_NUMBER || github.run_number }})
+          body: |
+            Unsigned IPA for sideloading, built from commit ${{ github.sha }}.
+            Install it with a signing tool on the device; it cannot be installed as-is.
+
+            Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          files: X-Silo-unsigned.ipa
+          # Re-running the same run number must replace the asset, not fail.
+          overwrite_files: true
+          make_latest: true

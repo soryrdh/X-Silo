@@ -1,0 +1,152 @@
+import SwiftUI
+
+/// The account page: sign in, create an account, or say where the account
+/// server lives.
+///
+/// When `required` is set the app is standing on this page rather than showing
+/// it over something else: it cannot be closed, and there is no way past it
+/// without a session, because a X-Silo is only usable with an account.
+struct LoginView: View {
+    @ObservedObject var sync: SyncEngine
+    /// True while this page stands in front of the app.
+    var required: Bool = false
+
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var email = ""
+    @State private var password = ""
+    @State private var serverURL = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if required {
+                    welcome
+                }
+                if sync.isConfigured {
+                    account
+                } else {
+                    setup
+                }
+                if !required {
+                    Section {
+                        Button("Continue without an account") { dismiss() }
+                    }
+                }
+            }
+            .navigationTitle(required ? "X-Silo" : "Account")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItemGroup(placement: .cancellationAction) {
+                    if !required {
+                        Button("Close") { dismiss() }
+                    }
+                }
+            }
+            .onAppear {
+                if serverURL.isEmpty {
+                    serverURL = sync.config.url.isEmpty ? SyncEngine.suggestedServer : sync.config.url
+                }
+            }
+            .onChange(of: sync.isSignedIn) { _, signedIn in
+                // Signed in from a sheet: the page has done its job. As the
+                // gate it is replaced by the app itself, so nothing to close.
+                if signedIn, !required { dismiss() }
+            }
+        }
+    }
+
+    // MARK: - Standing in front of the app
+
+    @ViewBuilder
+    private var welcome: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("X-Silo")
+                    .font(.system(size: 34, weight: .bold))
+            }
+            .padding(.vertical, 6)
+        }
+        .listRowBackground(Color.clear)
+    }
+
+    // MARK: - Before a server is saved
+
+    @ViewBuilder
+    private var setup: some View {
+        Section {
+            TextField(SyncEngine.suggestedServer, text: $serverURL)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Use this server") {
+                sync.configure(url: serverURL)
+            }
+            .disabled(typedServer == nil)
+        } header: {
+            Text("Account server")
+        }
+    }
+
+    // MARK: - With a server saved
+
+    @ViewBuilder
+    private var account: some View {
+        Section {
+            TextField("Email", text: $email)
+                .keyboardType(.emailAddress)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            SecureField("Password", text: $password)
+
+            Button {
+                Task { await sync.signIn(email: email, password: password) }
+            } label: {
+                HStack {
+                    Text("Sign in")
+                    Spacer()
+                    if sync.phase == .working { ProgressView() }
+                }
+            }
+            .disabled(!canSubmit)
+
+            Button("Create account") {
+                Task { await sync.signUp(email: email, password: password) }
+            }
+            .disabled(!canSubmit)
+
+            if case .failed(let text) = sync.phase {
+                Text(text)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+            }
+        } header: {
+            Text("X-Silo account")
+        }
+
+        Section {
+            DisclosureGroup("Account server") {
+                serverField
+            }
+        }
+    }
+
+    private var canSubmit: Bool {
+        !email.trimmingCharacters(in: .whitespaces).isEmpty && password.count >= 6
+    }
+
+    /// The address as typed, when it looks like one. The buttons wait for it.
+    private var typedServer: URL? { SyncConfig(url: serverURL).base }
+
+    @ViewBuilder
+    private var serverField: some View {
+        TextField(SyncEngine.suggestedServer, text: $serverURL)
+            .keyboardType(.URL)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+        Button("Save server") {
+            sync.configure(url: serverURL)
+        }
+        .disabled(typedServer == nil)
+    }
+}
