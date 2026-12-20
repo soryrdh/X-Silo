@@ -248,8 +248,8 @@ check "9v a proxy with a missing or unusable exit never borrows the phone's zone
   "grep -q 'usableProxy' X-Silo/Models/X-Silo.swift && grep -q 'proxy?.isUsable == true' X-Silo/Models/X-Silo.swift"
 check "9w a check that disagrees runs once more with the measured exit" \
   "grep -q 'func retry(with region: ProxyRegion)' X-Silo/Web/SelfCheck.swift && grep -q 'retry(with: exit)' X-Silo/Web/SelfCheck.swift && grep -q 'retries == 0' X-Silo/Web/SelfCheck.swift"
-check "9x the app version is 1.0" \
-  "grep -q 'MARKETING_VERSION: \"1.0\"' project.yml"
+check "9x the app version is 1.5" \
+  "grep -q 'MARKETING_VERSION: \"1.5\"' project.yml"
 
 # ---- Build #78: no page falls back to the real phone.
 check "9y no browsing persona falls back to the phone" \
@@ -437,6 +437,9 @@ check "9cp the canvas and audio self-tests mirror the X-Silo batch" \
   "grep -qF 'const seedOf = (id) => 3_000 + id' Tools/canvas.test.mjs && grep -qF 'const densityOf = (id) => 41 + (id * 43) % 55' Tools/canvas.test.mjs && grep -qF 'const stepOf = (id) => 8 + (id * 19) % 17' Tools/canvas.test.mjs && grep -qF 'const tintOf = (id) => (id * 31) % 7' Tools/canvas.test.mjs && grep -qF 'const seedOf = (id) => 4_000_000 + ((id * 21_241) % 4_000_000)' Tools/audio.test.mjs && grep -qF 'const gainOf = (id) => -100 + ((id * 11) % 201)' Tools/audio.test.mjs && grep -qF 'const driftOf = (id) => 6 + ((id * 17) % 40)' Tools/audio.test.mjs"
 check "9cq the app is named X-Silo in the project and the workflow" \
   "grep -q 'CFBundleDisplayName: X-Silo' project.yml && grep -q 'PRODUCT_BUNDLE_IDENTIFIER: org.iadvocacy.xsilo' project.yml && grep -q 'PRODUCT_NAME: X-Silo' project.yml && grep -q 'X-Silo-unsigned.ipa' .github/workflows/ios.yml && ! grep -q 'org.iadvocacy.silo' project.yml"
+
+check "9cr X-Silo has its own app icon" \
+  "test -f X-Silo/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png && grep -q 'AppIcon-1024.png' X-Silo/Assets.xcassets/AppIcon.appiconset/Contents.json && grep -q 'ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon' project.yml"
 
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL CHECKS PASS"; else echo "SOME CHECKS FAILED"; fi

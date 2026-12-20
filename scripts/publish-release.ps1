@@ -2,9 +2,9 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $ipa = Join-Path $root 'x-silo\artifacts\X-Silo-unsigned.ipa'
 $repoName = 'X-Silo'
-$tag = 'build-1'
-$title = 'X-Silo 1.0 (build 1)'
-$notes = 'X-Silo 1.0, build 1. First release of X-Silo, a copy of X-Silo with its own name, its own bundle id and its own variant batch. The canvas seed, strength, step and tint, the audio seed, drift and gain, and the storage offset and daily fill all use new formulas. Unsigned IPA for sideloading.'
+$tag = 'build-2'
+$title = 'X-Silo 1.5 (build 2)'
+$notes = 'X-Silo 1.5, build 2. X-Silo now has its own app icon: a glowing violet-to-coral X on a deep indigo background, different from the Cellu icon. Everything else is as in build 1. Unsigned IPA for sideloading.'
 
 $accounts = @(
     @('aloayeigueh-stack', 'github-old.txt'),
