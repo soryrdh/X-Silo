@@ -78,6 +78,12 @@ enum UserAgentPool {
         /// so two variants differ in colour, not only in brightness. A phone's
         /// panel is not neutral, so this is the one colour number a screen has.
         let canvasTint: Int
+        /// How far this unit's text metrics are scaled, in billionths of a
+        /// unit: the width and ink box `measureText` returns move by −200,000
+        /// to +200,000 billionths (±0.02%, build #100), so two units on one
+        /// iPhone do not answer with the same font measurements. Held as whole
+        /// numbers, so no decimal separator of a locale ever reaches a page.
+        let textShiftBillionths: Int
         /// How far this unit's audio floats drift, in millionths.
         let audioDriftMillionths: Int
         /// How much this unit's whole rendered audio is scaled, in millionths:
@@ -375,6 +381,7 @@ enum UserAgentPool {
                              canvasDensityPercent: density(forVariant: id),
                              canvasStep: step(forVariant: id),
                              canvasTint: tint(forVariant: id),
+                             textShiftBillionths: textShift(forVariant: id),
                              audioDriftMillionths: drift(forVariant: id),
                              audioGainMillionths: audioGain(forVariantID: id),
                              storageOffsetGB: storageOffset(forVariant: id),
@@ -382,31 +389,41 @@ enum UserAgentPool {
                              gpu: base.gpu)
     }
 
-    /// How much of a readback this unit shifts: **41% to 95%**, a different share
+    /// How much of a readback this unit shifts: **4% to 16%**, a different share
     /// for every number in the pool, not for every slot of a phone. X-Silo
-    /// carries its own variant batch: the density walks by 43 over 55 values, so
-    /// one X-Silo paints a light haze and the next a heavy one, and no variant
-    /// of Cellu's batch lands on the same strength.
+    /// carries its own variant batch: the density walks by 19 over 13 values,
+    /// and the batch before it moved 41% to 95% of the picture, which was a
+    /// haze no phone produces (build #100). Distinctness comes from the
+    /// sequence, not from the share of pixels moved.
     private static func density(forVariant id: Int) -> Int {
-        41 + (id * 43) % 55
+        4 + (id * 19) % 13
     }
 
-    /// **Eight to twenty-four steps**, cycling with the number (X-Silo batch,
-    /// was seven to twenty-four by 23 over 18). They move up or down per pixel
-    /// and are clamped at 0 and 255 instead of wrapped, so a step can never
-    /// turn 254 into 257 or 3 into 250. One variant is a gentle shift and the
-    /// next a hard one.
+    /// **One to three steps**, cycling with the number (X-Silo batch, build
+    /// #100, was eight to twenty-four by 19 over 17). They move up or down per
+    /// pixel and are clamped at 0 and 255 instead of wrapped, so a step can
+    /// never turn 254 into 257 or 3 into 250. Real iPhones differ by a step or
+    /// two, not by twenty-four.
     private static func step(forVariant id: Int) -> Int {
-        8 + (id * 19) % 17
+        1 + (id * 17) % 3
     }
 
-    /// How far the green and blue channels of a shifted pixel move past the red
-    /// one: **0 to 6 steps**, walked by 31 over 7 values (X-Silo batch, was
-    /// 37 over 7). A real panel is not neutral, so two X-Silos of one model
-    /// differ in colour as well as in brightness, and a page that kept the
-    /// picture cannot line them up by a shade.
+    /// The most green or blue moves past red on a moved pixel: **0 to 2 steps**
+    /// (X-Silo batch, build #100, was 0 to 6 by 31 over 7). Each of the two
+    /// channels picks its own sign and adds the tint to only half of the moved
+    /// pixels, so two X-Silos of one model still differ in colour, but no
+    /// constant rule ties the three channels together.
     private static func tint(forVariant id: Int) -> Int {
-        (id * 31) % 7
+        (id * 29) % 3
+    }
+
+    /// How far this unit's text metrics are scaled: **−200,000 to +200,000
+    /// billionths** (±0.02%), walked by 415 from the whole-pool number
+    /// (build #100). Real iPhones differ in the last digits of `measureText`,
+    /// so the shift stays small enough that no line break moves, and the walk
+    /// gives every one of the 988 variants its own shift.
+    private static func textShift(forVariant id: Int) -> Int {
+        -200000 + (id * 415) % 400001
     }
 
     /// The audio drift: 6 to 45 millionths per sample, in forty steps over the
@@ -586,6 +603,7 @@ enum UserAgentPool {
                                             canvasSeed: seed(agent, "canvas", 100_003),
                                             audioSeed: seed(agent, "audio", 100_003),
                                             canvasDensityPercent: 52, canvasStep: 5, canvasTint: 0,
+                                            textShiftBillionths: 0,
                                             audioDriftMillionths: 2,
                                             audioGainMillionths: 0,
                                             storageOffsetGB: 0, storageFillMegabytesPerDay: 0,
