@@ -2,9 +2,9 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $ipa = Join-Path $root 'x-silo\artifacts\X-Silo-unsigned.ipa'
 $repoName = 'X-Silo'
-$tag = 'build-2'
-$title = 'X-Silo 1.5 (build 2)'
-$notes = 'X-Silo 1.5, build 2. X-Silo now has its own app icon: a glowing violet-to-coral X on a deep indigo background, different from the Cellu icon. Everything else is as in build 1. Unsigned IPA for sideloading.'
+$tag = 'build-3'
+$title = 'X-Silo 2.0 (build 3)'
+$notes = 'X-Silo 2.0, build 3. Two fixes for the phone tells, the same as Cellu build 100. (1) Text metrics (measureText width and bounding boxes) now move by a tiny per-unit shift, ±0.02%; the font list stays the real iPhone one. (2) Canvas noise is smaller, like a real panel: 4% to 16% of pixels move by 1 to 3 steps, and green and blue choose their own direction so no fixed colour rule is left. Audio is as in build 2. Your X-Silos keep their phone and their place in the shelf. Unsigned IPA for sideloading.'
 
 $accounts = @(
     @('aloayeigueh-stack', 'github-old.txt'),
