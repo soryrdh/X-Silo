@@ -1,4 +1,4 @@
-// Parses every JavaScript string Cellu injects into a page.
+// Parses every JavaScript string X-Silo injects into a page.
 //
 // The layer is built at runtime from Swift string literals in
 // X-Silo/Web/Fingerprint.swift, so a typo inside one of them compiles and ships,

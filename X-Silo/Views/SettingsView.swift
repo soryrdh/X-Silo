@@ -124,19 +124,6 @@ struct SettingsView: View {
                     Text("Storage")
                 }
 
-                // The shelf and the notes are saved to the account on their
-                // own — when the app opens and shortly after anything changes —
-                // so there is nothing to press here.
-                Section {
-                    AccountRow(sync: store.sync)
-                } header: {
-                    Text("Sync")
-                } footer: {
-                    if case .failed(let text) = store.sync.phase {
-                        Text(text).foregroundStyle(.red)
-                    }
-                }
-
                 // Which build this is, read from the bundle rather than typed
                 // in twice. Builds add 0.5 to it.
                 Section {
@@ -181,44 +168,4 @@ struct SettingsView: View {
         }
     }
 
-}
-
-/// The Across devices row. A view of its own because it watches the account
-/// engine, which the rest of Settings does not.
-private struct AccountRow: View {
-    @EnvironmentObject private var store: SiloStore
-    @ObservedObject var sync: SyncEngine
-    @State private var showLogin = false
-
-    var body: some View {
-        Group {
-            if sync.isSignedIn {
-                NavigationLink {
-                    SyncSettingsView(sync: sync)
-                } label: {
-                    HStack {
-                        Text("Account")
-                        Spacer()
-                        Text(sync.email ?? "Signed in")
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-            } else {
-                Button {
-                    showLogin = true
-                } label: {
-                    HStack {
-                        Text("Sign in")
-                        Spacer()
-                        Text(sync.isConfigured ? "Not signed in" : "Not set up")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-        }
-        .sheet(isPresented: $showLogin) {
-            LoginView(sync: sync)
-        }
-    }
 }

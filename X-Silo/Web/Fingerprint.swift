@@ -66,7 +66,6 @@ enum Fingerprint {
             if reportsPhone && claims {
                 let phone = UserAgentPool.profile(at: silo.userAgentIndex, variant: silo.variant)
                 parts.append(canvasPatch(phone))
-                parts.append(textPatch(phone))
                 parts.append(gpuPatch(phone))
                 parts.append(audioPatch(phone))
                 parts.append(hardwarePatch(phone))
@@ -80,7 +79,6 @@ enum Fingerprint {
                 // phone is invented — only the noise every X-Silo already gets.
                 let phone = UserAgentPool.profile(at: silo.userAgentIndex, variant: silo.variant)
                 parts.append(canvasPatch(phone))
-                parts.append(textPatch(phone))
                 parts.append(audioPatch(phone))
             }
 
@@ -133,14 +131,12 @@ enum Fingerprint {
         if !silo.compatibilityMode && reportsPhone && claims {
             let phone = UserAgentPool.profile(at: silo.userAgentIndex, variant: silo.variant)
             workerParts.append(canvasPatch(phone))
-            workerParts.append(textPatch(phone))
             workerParts.append(gpuPatch(phone))
             workerParts.append(audioPatch(phone))
             workerParts.append(hardwarePatch(phone))
         } else if silo.deviceMode && claims {
             let phone = UserAgentPool.profile(at: silo.userAgentIndex, variant: silo.variant)
             workerParts.append(canvasPatch(phone))
-            workerParts.append(textPatch(phone))
             workerParts.append(audioPatch(phone))
         }
         if let workerScript = assemble(workerParts) {
@@ -173,7 +169,6 @@ enum Fingerprint {
         var parts = [clipboardLock(), pluginPatch()]
         if claims {
             parts.append(canvasPatch(phone))
-            parts.append(textPatch(phone))
             parts.append(audioPatch(phone))
             // A memory-only X-Silo meets a bot wall too, and its store answers
             // the free-space question with a quota of zero unless the answer is
@@ -233,7 +228,6 @@ enum Fingerprint {
         if silo.reportsSpoofedUserAgent && claims {
             let phone = UserAgentPool.profile(at: silo.userAgentIndex, variant: silo.variant)
             parts.append(canvasPatch(phone))
-            parts.append(textPatch(phone))
             parts.append(gpuPatch(phone))
             parts.append(audioPatch(phone))
             parts.append(hardwarePatch(phone))
@@ -244,7 +238,6 @@ enum Fingerprint {
             // changing at the moment it was asked.
             let phone = UserAgentPool.profile(at: silo.userAgentIndex, variant: silo.variant)
             parts.append(canvasPatch(phone))
-            parts.append(textPatch(phone))
             parts.append(audioPatch(phone))
         }
         // A browser check is where the address behind the proxy is most likely
@@ -485,14 +478,40 @@ enum Fingerprint {
               var fake = fakes.get(this);
               if (fake) { return fake; }
             } catch (e) {}
-            return nativeToString.apply(this, arguments);
+            var source = nativeToString.apply(this, arguments);
+            // A clean iframe has its own copy of this wrapper and its own
+            // fakes table, so a replacement made in this realm is not in that
+            // table. The call still lands here with the real source of the
+            // shaped method; the shape itself is enough to answer as native
+            // code, and the function's name gives the native text (build #127).
+            try {
+              if (typeof this === "function"
+                  && !Object.prototype.hasOwnProperty.call(this, "prototype")
+                  && source.indexOf("return body.apply(this, arguments)") !== -1) {
+                return "function " + (this.name || "anonymous") + "() { [native code] }";
+              }
+            } catch (e) {}
+            return source;
           };
           toString = mask(toString, "toString");
           fakes.set(nativeToString, "function toString() { [native code] }");
           Function.prototype.toString = toString;
+          // A real WebIDL getter refuses any receiver that is not that
+          // interface; a getter that answers on {} is an edited browser.
+          var brand = function (target, self) {
+            try {
+              if (self === target) { return true; }
+              if (target && typeof target.isPrototypeOf === "function" && target.isPrototypeOf(self)) { return true; }
+              if (typeof target === "function" && self instanceof target) { return true; }
+            } catch (e) {}
+            return false;
+          };
           var define = function (target, name, value) {
             try {
-              var getter = mask(function () { return value; }, "get " + name);
+              var getter = mask(function () {
+                if (!brand(target, this)) { throw new TypeError("Type error"); }
+                return value;
+              }, "get " + name);
               Object.defineProperty(target, name, { get: getter, configurable: true, enumerable: true });
             } catch (e) {}
           };
@@ -523,6 +542,15 @@ enum Fingerprint {
           var windowProto = function () {
             try { return Object.getPrototypeOf(window) || window; } catch (e) { return window; }
           };
+          // A page has Navigator; a worker has WorkerNavigator. Both expose
+          // navigator, so patch its own prototype instead of naming one that
+          // may not exist in the worker (build #127).
+          var navProto = function () {
+            try {
+              if (typeof Navigator === "function" && Navigator.prototype) { return Navigator.prototype; }
+            } catch (e) {}
+            try { return Object.getPrototypeOf(navigator); } catch (e) { return null; }
+          };
           // A constructor has to stay one: a page runs new on it. It keeps the
           // native prototype, fixed and not writable, the way a built-in
           // constructor does.
@@ -533,7 +561,7 @@ enum Fingerprint {
             } catch (e) {}
             return fn;
           };
-          var tool = { mask: mask, define: define, replace: replace, assign: assign, windowProto: windowProto, keepConstructor: keepConstructor };
+          var tool = { mask: mask, brand: brand, define: define, replace: replace, assign: assign, windowProto: windowProto, navProto: navProto, keepConstructor: keepConstructor };
         """
     }
 
@@ -556,17 +584,13 @@ enum Fingerprint {
               tool.replace(Clipboard.prototype, "read", read);
               tool.replace(Clipboard.prototype, "readText", readText);
             }
-            var clipboard = navigator.clipboard;
-            if (clipboard) {
-              tool.replace(clipboard, "read", read);
-              tool.replace(clipboard, "readText", readText);
-            }
             // Asking for the read permission reports what a read reports, so a
             // feature test and a real read agree with each other.
             var permissions = navigator.permissions;
             if (permissions && permissions.query) {
               var query = permissions.query;
-              tool.replace(permissions, "query", function (descriptor) {
+              var permissionsProto = (window.Permissions && Permissions.prototype && Permissions.prototype.query) ? Permissions.prototype : permissions;
+              tool.replace(permissionsProto, "query", function (descriptor) {
                 try {
                   if (descriptor && descriptor.name === "clipboard-read") {
                     // A real answer is a PermissionStatus: a plain object reads
@@ -627,7 +651,7 @@ enum Fingerprint {
           try {
             var plugins = navigator.plugins;
             if (plugins && plugins.length === 0 && navigator.pdfViewerEnabled === true) {
-              tool.define(Navigator.prototype, "pdfViewerEnabled", false);
+              tool.define(tool.navProto(), "pdfViewerEnabled", false);
             }
           } catch (e) {}
         })();
@@ -646,11 +670,14 @@ enum Fingerprint {
             var languages = tag === "\(language)" ? [tag] : [tag, "\(language)"];
             // language is languages[0], as Safari reports it, and it matches
             // the Accept-Language header the silo sends.
-            tool.define(Navigator.prototype, "language", tag);
+            tool.define(tool.navProto(), "language", tag);
             // A fresh array per read, like the platform gives, so a page cannot
             // change this book's answer by pushing into the last one.
-            Object.defineProperty(Navigator.prototype, "languages", {
-              get: tool.mask(function () { return languages.slice(); }, "get languages"),
+            Object.defineProperty(tool.navProto(), "languages", {
+              get: tool.mask(function () {
+                if (!tool.brand(tool.navProto(), this)) { throw new TypeError("Type error"); }
+                return languages.slice();
+              }, "get languages"),
               configurable: true, enumerable: true
             });
             // Every Intl constructor takes the book's locale when the page
@@ -989,11 +1016,11 @@ enum Fingerprint {
         (function () {
           try {
             var agent = "\(agent)";
-            tool.define(Navigator.prototype, "userAgent", agent);
-            tool.define(Navigator.prototype, "appVersion", agent.replace("Mozilla/", ""));
-            tool.define(Navigator.prototype, "vendor", "Apple Computer, Inc.");
-            tool.define(Navigator.prototype, "platform", "iPhone");
-            tool.define(Navigator.prototype, "maxTouchPoints", 5);
+            tool.define(tool.navProto(), "userAgent", agent);
+            tool.define(tool.navProto(), "appVersion", agent.replace("Mozilla/", ""));
+            tool.define(tool.navProto(), "vendor", "Apple Computer, Inc.");
+            tool.define(tool.navProto(), "platform", "iPhone");
+            tool.define(tool.navProto(), "maxTouchPoints", 5);
           } catch (e) {}
         })();
         """
@@ -1007,24 +1034,21 @@ enum Fingerprint {
     /// the other would otherwise catch the difference.
     ///
     /// How much of the picture moves, and by how many steps, comes from the
-    /// unit too: **4% to 16% of the pixels, one to three steps** (build #100).
-    /// The batch before it moved 42% to 95% of the pixels by 7 to 24 steps,
-    /// which was a haze no real panel produces; real iPhones differ in a few
-    /// pixels and only by a step or two. Distinctness comes from the sequence,
-    /// not from the strength: the xorshift and the per-variant seed below keep
-    /// all 988 variants apart, and one changed pixel changes the hash.
+    /// unit too: a real panel's share, 4% to 16% of the pixels by one to three
+    /// steps (build #123). Clamping at white and black leaves the measured share
+    /// between 2.9% and 11.6% over the pool; `Tools/canvas.test.mjs` measures
+    /// every one of the 188 variants and fails if any leaves that real-phone
+    /// range (build #127).
     ///
     /// Two things make the distance real. The step moves **up or down** per
     /// pixel instead of only up: with an upward-only step every variant walked
     /// white to 254 and stopped, so all of them agreed on every bright pixel,
     /// while a signed step keeps one variant at 255 and takes the other to
     /// 255−n. And the sequence is a 32-bit xorshift, not the linear one it used
-    /// to be — see the note in the literal. The three channels move on their
-    /// own: green and blue pick **their own sign** and may add the unit's own
-    /// tint (0 to 2 steps) to part of the moved pixels, so the picture differs
-    /// in colour as well as in brightness, and no fixed rule such as
-    /// dG − dR = tint holds on every moved pixel — the relation the previous
-    /// patch left for a page to test (build #100).
+    /// to be — see the note in the literal. All three channels move on the same
+    /// pixel, but not by the same amount: the green and blue ones add the unit's
+    /// own tint (build #57), so two X-Silos of one model differ in colour as well
+    /// as in brightness, the way two real panels do.
     private static func canvasPatch(_ phone: UserAgentPool.DeviceProfile) -> String {
         """
         (function () {
@@ -1074,10 +1098,8 @@ enum Fingerprint {
                   if (next() < density) {
                     var sign = next() < 0.5 ? -1 : 1;
                     data[i] = move(data[i], sign, delta);
-                    var green = next() < 0.5 ? -1 : 1;
-                    var blue = next() < 0.5 ? -1 : 1;
-                    data[i + 1] = move(data[i + 1], green, delta + (next() < 0.5 ? 0 : tint));
-                    data[i + 2] = move(data[i + 2], blue, delta + (next() < 0.5 ? 0 : tint));
+                    data[i + 1] = move(data[i + 1], sign, delta + tint);
+                    data[i + 2] = move(data[i + 2], sign, delta + tint + tint);
                   }
                 }
               } catch (e) {}
@@ -1090,10 +1112,8 @@ enum Fingerprint {
                 state = start;
                 for (var i = 0; i + channels <= data.length; i += stride) {
                   if (next() < density) {
-                    for (var c = 0; c < channels; c += 1) {
-                      var sign = next() < 0.5 ? -1 : 1;
-                      data[i + c] = move(data[i + c], sign, delta + (next() < 0.5 ? 0 : tint));
-                    }
+                    var sign = next() < 0.5 ? -1 : 1;
+                    for (var c = 0; c < channels; c += 1) { data[i + c] = move(data[i + c], sign, delta + tint * c); }
                   }
                 }
               } catch (e) {}
@@ -1214,74 +1234,17 @@ enum Fingerprint {
         """
     }
 
-    /// Text metrics are a font fingerprint too: `measureText` returns the width
-    /// and the ink box of a string, and two units on one iPhone would answer
-    /// with the same numbers for every font. A real iPhone's panel and font
-    /// rasteriser differ in the last digits, so this unit scales every metric
-    /// by its own tiny factor — at most ±0.02% (build #100), which keeps line
-    /// breaks unchanged and moves the numbers a detector hashes.
-    ///
-    /// The shift lives on `TextMetrics.prototype`, so every way a page reads a
-    /// measurement — `measureText(...).width`, a stored `TextMetrics`, the
-    /// bounding boxes — gets the same scaled number, and `Object.keys` on a
-    /// result still finds nothing of ours. The getter prints as native code.
-    private static func textPatch(_ phone: UserAgentPool.DeviceProfile) -> String {
-        """
-        (function () {
-          try {
-            var shift = \(phone.textShiftBillionths) / 1000000000;
-            var proto = (typeof TextMetrics === "function" && TextMetrics.prototype) ? TextMetrics.prototype : null;
-            if (!proto) { return; }
-            var names = ["width", "actualBoundingBoxLeft", "actualBoundingBoxRight",
-                         "actualBoundingBoxAscent", "actualBoundingBoxDescent",
-                         "fontBoundingBoxAscent", "fontBoundingBoxDescent"];
-            for (var i = 0; i < names.length; i += 1) {
-              (function (name) {
-                var descriptor = Object.getOwnPropertyDescriptor(proto, name);
-                if (!descriptor || typeof descriptor.get !== "function") { return; }
-                var get = descriptor.get;
-                Object.defineProperty(proto, name, {
-                  get: tool.mask(function () {
-                    var value = get.call(this);
-                    if (typeof value !== "number" || !isFinite(value)) { return value; }
-                    return value * (1 + shift);
-                  }, "get " + name),
-                  configurable: true,
-                  enumerable: descriptor.enumerable
-                });
-              })(names[i]);
-            }
-          } catch (e) {}
-        })();
-        """
-    }
-
     /// What WebKit reports about the GPU behind the phone the agent names. iOS
     /// answers the debug-renderer query with the same two constants on every
     /// iPhone — "Apple Inc." and "Apple GPU" — and keeps the extension that
     /// exposes them, so a different vendor or a hidden extension is what makes a
     /// spoofed iPhone look edited. The limits are the platform values for an
     /// Apple A-series GPU, the same ones a real iPhone returns.
-    /// The GPU name of the phone, given only where the engine does not already
-    /// answer it (build 92).
-    ///
-    /// An iPhone's own WebKit already reports the Apple GPU, the vendor and the
-    /// limits below. Overwriting that with a table gave a spoofed browser the
-    /// one mismatch a deep read can see: the name it reports against the
-    /// hardware that actually draws its frames. So a value the engine gives is
-    /// kept, and the table is only a fallback for an answer that is empty or
-    /// generic.
     private static func gpuPatch(_ phone: UserAgentPool.DeviceProfile) -> String {
         let gpu = phone.gpu
         return """
         (function () {
           try {
-            var keep = function (native, wanted) {
-              if (typeof wanted === "string") {
-                return (typeof native === "string" && native !== "" && native !== "WebKit WebGL") ? native : wanted;
-              }
-              return (typeof native === "number" && native > 0) ? native : wanted;
-            };
             var limits = {
               3379: \(gpu.maxTextureSize),
               34024: \(gpu.maxRenderbufferSize),
@@ -1294,16 +1257,10 @@ enum Fingerprint {
               if (!prototype || !prototype.getParameter) { return; }
               var getParameter = prototype.getParameter;
               tool.replace(prototype, "getParameter", function (parameter) {
-                if (parameter === 37445) { return keep(getParameter.call(this, parameter), "\(gpu.vendor)"); }
-                if (parameter === 37446) { return keep(getParameter.call(this, parameter), "\(gpu.renderer)"); }
-                if (parameter === 3386) {
-                  var nativeViewport = getParameter.call(this, parameter);
-                  if (nativeViewport && nativeViewport.length === 2 && nativeViewport[0] > 0) { return nativeViewport; }
-                  return new Int32Array([\(gpu.maxViewport), \(gpu.maxViewport)]);
-                }
-                if (Object.prototype.hasOwnProperty.call(limits, parameter)) {
-                  return keep(getParameter.call(this, parameter), limits[parameter]);
-                }
+                if (parameter === 37445) { return "\(gpu.vendor)"; }
+                if (parameter === 37446) { return "\(gpu.renderer)"; }
+                if (parameter === 3386) { return new Int32Array([\(gpu.maxViewport), \(gpu.maxViewport)]); }
+                if (Object.prototype.hasOwnProperty.call(limits, parameter)) { return limits[parameter]; }
                 return getParameter.apply(this, arguments);
               });
             };
@@ -1318,7 +1275,7 @@ enum Fingerprint {
     /// float noise each one's hardware adds, so the offset is a seeded sequence
     /// restarted on every read: stable for the book, different between books.
     ///
-    /// The size of that offset is the unit's own, 6 to 45 millionths. The offset
+    /// The size of that offset is the unit's own, 5 to 44 millionths. The offset
     /// is spread over the array rather than laid on every 89th sample: a flat
     /// pattern of +1 and -1 on a fixed stride is a shape no microphone produces.
     ///
@@ -1327,11 +1284,12 @@ enum Fingerprint {
     /// until build #55 nothing touched it: every X-Silo answered with WebKit's own
     /// render, so all of them shared one audio hash whatever their variant. That
     /// is the reading the check page has always shown, and it is what the owner
-    /// saw. The render is now scaled by this unit's gain — a hundredth of a
-    /// percent either way (build 92, was ±30%, a spread no real phone produces)
-    /// — and shifted by the drift, so two variants never sum to the same value
-    /// and the hash of that sum is nowhere near its neighbour's. The gain is
-    /// applied to the buffer itself, once, so
+    /// saw. The render is now scaled by this unit's gain, -100 to +100
+    /// millionths (0.01% either way), the tiny gain a real phone's compressor
+    /// has (build #123), so two variants never sum to the same value and the
+    /// hash of that sum is nowhere near its neighbour's. `Tools/audio.test.mjs`
+    /// checks that gain and drift stay in that real-phone range for all 100
+    /// variants (build #127). The gain is applied to the buffer itself, once, so
     /// `oncomplete`, the `complete` event and the promise all hand the page the
     /// same shaped buffer, and a page that renders twice in one visit reads the
     /// same numbers both times.
@@ -1441,10 +1399,13 @@ enum Fingerprint {
             var unwrap = function (handler) {
               try { return (handlers && handlers.get(handler)) || handler; } catch (e) { return handler; }
             };
-            var start = proto.startRendering;
-            if (typeof start === "function") {
+            // Different name from the seed `start` above: the two shared one
+            // variable, so the seed was overwritten by startRendering and the
+            // xorshift got a function where its number belonged (build #123).
+            var beginRendering = proto.startRendering;
+            if (typeof beginRendering === "function") {
               tool.replace(proto, "startRendering", function () {
-                var answer = start.apply(this, arguments);
+                var answer = beginRendering.apply(this, arguments);
                 try {
                   if (answer && typeof answer.then === "function") {
                     return answer.then(function (buffer) { return perturb(buffer); });
@@ -1548,7 +1509,7 @@ enum Fingerprint {
         """
         (function () {
           try {
-            tool.define(Navigator.prototype, "hardwareConcurrency", \(phone.cores));
+            tool.define(tool.navProto(), "hardwareConcurrency", \(phone.cores));
             // doNotTrack is left alone: Safari reports null unless the user
             // turned tracking protection on, and a "1" that no DNT header
             // backs up is a mismatch a browser check can see.
@@ -1697,10 +1658,10 @@ enum Fingerprint {
         return """
         (function () {
           try {
-            try { delete Navigator.prototype.gpu; } catch (e) {}
+            try { var nav = tool.navProto(); if (nav) { delete nav.gpu; } } catch (e) {}
             try {
               if ("gpu" in navigator) {
-                Object.defineProperty(navigator, "gpu", { value: undefined, configurable: true });
+                tool.define(tool.navProto(), "gpu", undefined);
               }
             } catch (e) {}
             // A build with the feature off does not expose its interfaces

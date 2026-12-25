@@ -362,14 +362,34 @@ struct Silo: Identifiable, Codable, Hashable {
         let fromCity = region.city.flatMap {
             RegionMap.timeZone(forCity: $0, countryCode: region.countryCode)
         }
-        guard let zone = region.timeZoneIdentifier, !zone.isEmpty else {
-            return fromCity ?? persona.timeZone
+        let fromRegion = region.regionName.flatMap {
+            RegionMap.timeZone(forCity: $0, countryCode: region.countryCode)
         }
+        // The probe's own IANA zone is the clock of the IP location it measured
+        // (the worker answers Cloudflare's `cf.timezone` for that exit). It is
+        // used only when the system knows it and it is not UTC/GMT, the value
+        // being removed. When it is missing, the city and then the state name
+        // from the same probe answer are tried before the country's main zone.
+        if let zone = region.timeZoneIdentifier, isUsableZone(zone) {
+            return zone
+        }
+        return fromCity ?? fromRegion ?? persona.timeZone
+    }
+
+    /// True when the string is an IANA zone this system knows and is not
+    /// UTC/GMT, which no iPhone reports unless it is set to it.
+    static func isUsableZone(_ zone: String?) -> Bool {
+        guard let zone, !zone.isEmpty else { return false }
         let lowered = zone.lowercased()
         if lowered == "utc" || lowered == "gmt" || lowered == "etc/utc" || lowered == "etc/gmt" {
-            return fromCity ?? persona.timeZone
+            return false
         }
-        return zone
+        return TimeZone(identifier: zone) != nil
+    }
+
+    /// True when an exit region carries an accurate, usable clock.
+    static func hasUsableZone(_ region: ProxyRegion?) -> Bool {
+        isUsableZone(region?.timeZoneIdentifier)
     }
 
     /// Position in `UserAgentPool` this silo reports. Assigned by the store so
@@ -401,11 +421,10 @@ struct Silo: Identifiable, Codable, Hashable {
         UserAgentPool.agent(at: userAgentIndex)
     }
 
-    /// Which of that phone's 20 variants this X-Silo is. The store hands out a
-    /// slot no other X-Silo on this install has worn, so the canvas and audio
-    /// pair never repeats; deleting the app is the only thing that clears the
-    /// record. `nil` in files written before variants existed, where it falls
-    /// back to the X-Silo's own seed.
+    /// The identity slot of this X-Silo on its Safari string. Build #130 gives
+    /// each string four identities (0 to 3), so two X-Silos can wear one string
+    /// and still differ in canvas and audio. `nil` in files written before
+    /// variants existed, where it falls back to the X-Silo's own seed.
     private(set) var variantFlag: Int? = nil
 
     var variant: Int {

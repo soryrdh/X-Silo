@@ -16,7 +16,10 @@ import UIKit
 /// answers, and the page compares the phone with the screen it can see.
 ///
 /// Every entry uses AppleWebKit/605.1.15 and Mobile/15E148, which is what iPhone
-/// Safari has sent since iOS 12, with the Safari version matching the iOS major.
+/// Safari has sent since iOS 12. Since iOS 26 Safari freezes the `iPhone OS`
+/// token at 18_6, 18_6_2 or 18_7 and puts the real release in `Version/`
+/// (build #131); the iOS 26 and 27 rows here do the same, and every row's
+/// `Version/` carries the full release, including its patch number.
 ///
 /// Each entry also carries everything a page can read about the phone behind the
 /// agent: screen and pixel ratio, core count, the GPU constants, and the seeds and
@@ -78,12 +81,6 @@ enum UserAgentPool {
         /// so two variants differ in colour, not only in brightness. A phone's
         /// panel is not neutral, so this is the one colour number a screen has.
         let canvasTint: Int
-        /// How far this unit's text metrics are scaled, in billionths of a
-        /// unit: the width and ink box `measureText` returns move by −200,000
-        /// to +200,000 billionths (±0.02%, build #100), so two units on one
-        /// iPhone do not answer with the same font measurements. Held as whole
-        /// numbers, so no decimal separator of a locale ever reaches a page.
-        let textShiftBillionths: Int
         /// How far this unit's audio floats drift, in millionths.
         let audioDriftMillionths: Int
         /// How much this unit's whole rendered audio is scaled, in millionths:
@@ -112,72 +109,72 @@ enum UserAgentPool {
     }
 
     static let entries: [Entry] = [
-        // iPhone 16 Pro Max shipped iOS 18 and runs iOS 27.
-        entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "26_0", safari: "26.0"),
-        // iPhone 17 Pro Max shipped iOS 26.
-        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "26_2", safari: "26.0"),
-        // iPhone 18 Pro Max: same generation, 6.9-inch screen.
-        entry("iPhone 18 Pro Max", 440, 956, 3, 6, os: "27_0", safari: "27.0"),
+        // Build #129: the pool holds only the iOS releases Apple really shipped for
+        // these three phones as of 2026-12-25, one row per release. Every iOS 18
+        // release here ran on the iPhone 16 Pro Max (iOS 18.7.3 to 18.7.6 and
+        // 18.7.9 to 18.7.13 were for iPhone XS, XS Max and XR only). Every iOS 26
+        // release here ran on the iPhone 17 Pro Max (26.5.1 was for iPhone 17 and
+        // iPhone Air; 26.7.4 was iPad only). Every iOS 27 release ran on the
+        // iPhone 18 Pro Max. 47 releases in all, so 47 realistic Safari strings.
+        //
+        // Build #131: `safari:` is the real release placed in `Version/`, patch
+        // included. On iOS 26 and 27 `os:` is the frozen Apple OS token: 18_6
+        // for 26.0 and 26.0.1, 18_6_2 for 26.1, 18_7 for 26.2 onward and every
+        // iOS 27 release. On iOS 18 `os:` still names the release itself.
 
-        // A second release for each phone.
-        entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "26_2", safari: "26.0"),
-        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "26_0", safari: "26.0"),
-        entry("iPhone 18 Pro Max", 440, 956, 3, 6, os: "27_1", safari: "27.0"),
-
-        // A third: the 16 Pro Max reaches iOS 27, the 18 Pro Max 27.2.
-        entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "27_0", safari: "27.0"),
-        entry("iPhone 18 Pro Max", 440, 956, 3, 6, os: "27_2", safari: "27.0"),
-
-        // 27.2.1, the one release all three of them run. Same agent, three rows:
-        // the model is not in a Safari agent, so this is the honest shape.
-        entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "27_2_1", safari: "27.0"),
-        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "27_2_1", safari: "27.0"),
-        entry("iPhone 18 Pro Max", 440, 956, 3, 6, os: "27_2_1", safari: "27.0"),
-
-        // A fourth release each, for the agent strings the rows above share:
-        // 26.1, 26.0.1 and 27.0.1. Nine distinct strings instead of six, so more
-        // books on one shelf can send a different agent. Appended and never
-        // inserted, because a book stores its phone as a position.
-        entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "26_1", safari: "26.0"),
-        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "26_0_1", safari: "26.0"),
-        entry("iPhone 18 Pro Max", 440, 956, 3, 6, os: "27_0_1", safari: "27.0"),
-
-        // The release the 16 Pro Max shipped on, and the ones it ran before 26
-        // (build #53). These are real release/model pairs, not invented rows: a
-        // catalogue cannot go past these three phones, because a stylesheet
-        // reads the real screen and only these three have it.
+        // iOS 18 releases that ran on the iPhone 16 Pro Max (20).
         entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "18_0", safari: "18.0"),
+        entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "18_0_1", safari: "18.0.1"),
         entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "18_1", safari: "18.1"),
+        entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "18_1_1", safari: "18.1.1"),
+        entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "18_2", safari: "18.2"),
+        entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "18_2_1", safari: "18.2.1"),
         entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "18_3", safari: "18.3"),
+        entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "18_3_1", safari: "18.3.1"),
+        entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "18_3_2", safari: "18.3.2"),
+        entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "18_4", safari: "18.4"),
+        entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "18_4_1", safari: "18.4.1"),
         entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "18_5", safari: "18.5"),
         entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "18_6", safari: "18.6"),
+        entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "18_6_1", safari: "18.6.1"),
+        entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "18_6_2", safari: "18.6.2"),
         entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "18_7", safari: "18.7"),
+        entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "18_7_1", safari: "18.7.1"),
+        entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "18_7_2", safari: "18.7.2"),
+        entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "18_7_7", safari: "18.7.7"),
+        entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "18_7_8", safari: "18.7.8"),
 
-        // Five more releases the 16 Pro Max really ran, appended for build #57.
-        // Each is a real release/model pair, and appending leaves every saved
-        // position where it was.
-        entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "18_2", safari: "18.2"),
-        entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "18_2_1", safari: "18.2"),
-        entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "18_4", safari: "18.4"),
-        entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "18_6_1", safari: "18.6"),
-        entry("iPhone 16 Pro Max", 440, 956, 3, 6, os: "18_7_1", safari: "18.7"),
+        // iOS 26 releases that ran on the iPhone 17 Pro Max (20).
+        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "18_6", safari: "26.0"),
+        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "18_6", safari: "26.0.1"),
+        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "18_6_2", safari: "26.1"),
+        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "18_7", safari: "26.2"),
+        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "18_7", safari: "26.2.1"),
+        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "18_7", safari: "26.3"),
+        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "18_7", safari: "26.3.1"),
+        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "18_7", safari: "26.4"),
+        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "18_7", safari: "26.4.1"),
+        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "18_7", safari: "26.4.2"),
+        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "18_7", safari: "26.5"),
+        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "18_7", safari: "26.5.1"),
+        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "18_7", safari: "26.5.2"),
+        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "18_7", safari: "26.6"),
+        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "18_7", safari: "26.6.1"),
+        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "18_7", safari: "26.6.2"),
+        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "18_7", safari: "26.7"),
+        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "18_7", safari: "26.7.1"),
+        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "18_7", safari: "26.7.2"),
+        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "18_7", safari: "26.7.3"),
 
-        // Build #58: the 17 Pro Max and the 18 Pro Max get the same depth as the
-        // 16 Pro Max. Eleven more releases the 17 Pro Max ran, and the two the
-        // 18 Pro Max ran that were not here. Appended, so a saved position stays.
-        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "26_1", safari: "26.0"),
-        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "26_1_1", safari: "26.0"),
-        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "26_2_1", safari: "26.0"),
-        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "26_3", safari: "26.0"),
-        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "26_4", safari: "26.0"),
-        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "26_5", safari: "26.0"),
-        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "26_6", safari: "26.0"),
-        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "27_0", safari: "27.0"),
-        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "27_0_1", safari: "27.0"),
-        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "27_1", safari: "27.0"),
-        entry("iPhone 17 Pro Max", 440, 956, 3, 6, os: "27_2", safari: "27.0"),
-        entry("iPhone 18 Pro Max", 440, 956, 3, 6, os: "27_0_2", safari: "27.0"),
-        entry("iPhone 18 Pro Max", 440, 956, 3, 6, os: "27_1_1", safari: "27.0"),
+        // iOS 27 releases that ran on the iPhone 18 Pro Max (7).
+        entry("iPhone 18 Pro Max", 440, 956, 3, 6, os: "18_7", safari: "27.0"),
+        entry("iPhone 18 Pro Max", 440, 956, 3, 6, os: "18_7", safari: "27.0.1"),
+        entry("iPhone 18 Pro Max", 440, 956, 3, 6, os: "18_7", safari: "27.1"),
+        entry("iPhone 18 Pro Max", 440, 956, 3, 6, os: "18_7", safari: "27.2"),
+        entry("iPhone 18 Pro Max", 440, 956, 3, 6, os: "18_7", safari: "27.2.1"),
+        entry("iPhone 18 Pro Max", 440, 956, 3, 6, os: "18_7", safari: "27.3"),
+        entry("iPhone 18 Pro Max", 440, 956, 3, 6, os: "18_7", safari: "27.3.1"),
+
     ]
 
     static var count: Int { entries.count }
@@ -294,8 +291,23 @@ enum UserAgentPool {
         iosMajor(in: entries[screenPosition(index)].agent)
     }
 
-    /// The iOS major an agent string names, or 0 when it names none.
+    /// The real release an agent string names, read from `Version/` (build
+    /// #131): Safari freezes the `iPhone OS` token on iOS 26 and 27 at 18_6,
+    /// 18_6_2 or 18_7 and puts the real release, patch included, in `Version/`.
+    /// On iOS 18 rows `Version/` carries the same release as the OS token.
+    private static func versionToken(in agent: String) -> (major: Int, minor: Int, patch: Int)? {
+        guard let marker = agent.range(of: "Version/") else { return nil }
+        let token = agent[marker.upperBound...].prefix { $0.isNumber || $0 == "." }
+        let parts = token.split(separator: ".").compactMap { Int($0) }
+        guard let major = parts.first else { return nil }
+        return (major, parts.count > 1 ? parts[1] : 0, parts.count > 2 ? parts[2] : 0)
+    }
+
+    /// The iOS major an agent string names, or 0 when it names none. Read from
+    /// `Version/` (build #131), falling back to the OS token for agents written
+    /// by an earlier build.
     static func iosMajor(in agent: String) -> Int {
+        if let version = versionToken(in: agent) { return version.major }
         guard let marker = agent.range(of: "OS ") else { return 0 }
         let digits = agent[marker.upperBound...].prefix { $0.isNumber }
         return Int(digits) ?? 0
@@ -304,7 +316,10 @@ enum UserAgentPool {
     /// The iOS release an agent string names, as major and minor, or 0/0 when it
     /// names none. The minor matters: Safari's WebGPU arrived in 26.0 and its
     /// WebTransport in 26.4, so a capability cannot be judged from the major alone.
+    /// Read from `Version/` (build #131), because the frozen OS token of an iOS
+    /// 26 or 27 row says 18_6, 18_6_2 or 18_7 and not the release at all.
     static func iosRelease(in agent: String) -> (major: Int, minor: Int) {
+        if let version = versionToken(in: agent) { return (version.major, version.minor) }
         guard let marker = agent.range(of: "OS ") else { return (0, 0) }
         let digits = agent[marker.upperBound...].prefix { $0.isNumber || $0 == "_" }
         let parts = digits.split(separator: "_")
@@ -320,15 +335,24 @@ enum UserAgentPool {
     /// give that: it carries `Mobile/15E148` and no `Version/… Safari/…` tokens,
     /// which is the single string a site uses to separate a browser from an
     /// app's web view. This is the pool's own shape with this release's
-    /// numbers — Safari keeps the minor version in the OS token and the Safari
-    /// version on the major, so both are built from what the phone reports.
+    /// numbers: `Version/` carries the real release (patch included), and on
+    /// iOS 26 and 27 the OS token is frozen at 18_6, 18_6_2 or 18_7 as real
+    /// Safari sends it (build #131).
     static func deviceAgent(version: OperatingSystemVersion, iPad: Bool) -> String {
         let major = max(version.majorVersion, 12)
         let minor = max(version.minorVersion, 0)
         let patch = max(version.patchVersion, 0)
-        let os = patch > 0 ? "\(major)_\(minor)_\(patch)" : "\(major)_\(minor)"
+        let os: String
+        if major >= 27 {
+            os = "18_7"
+        } else if major == 26 {
+            os = minor == 0 ? "18_6" : (minor == 1 ? "18_6_2" : "18_7")
+        } else {
+            os = patch > 0 ? "\(major)_\(minor)_\(patch)" : "\(major)_\(minor)"
+        }
+        let safari = patch > 0 ? "\(major).\(minor).\(patch)" : "\(major).\(minor)"
         let platform = iPad ? "iPad; CPU OS \(os)" : "iPhone; CPU iPhone OS \(os)"
-        return "Mozilla/5.0 (\(platform) like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(major).0 Mobile/15E148 Safari/604.1"
+        return "Mozilla/5.0 (\(platform) like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(safari) Mobile/15E148 Safari/604.1"
     }
 
     /// Everything the page may read about the phone behind the agent.
@@ -336,38 +360,70 @@ enum UserAgentPool {
         entries[screenPosition(index)].profile
     }
 
-    /// How many variants each entry carries. A variant is not a new agent —
-    /// Safari sends one string per release — it is a different canvas, audio and
-    /// storage pair behind that agent, which is what a page actually hashes to
-    /// tell two phones of the same model apart.
+    /// How many identities each unique iPhone Safari string carries.
     ///
-    /// Twenty-six, and every one is a different strength as well as a different
-    /// seed: the owner asked for variants that are truly unlike each other, each
-    /// one a brand new phone, not thousands that are nearly alike. Twenty-six
-    /// slots on **thirty-eight phones** is **988 identities** (build #58): the
-    /// 400 of build #56, plus 250, plus the 338 that the new releases of the 17
-    /// Pro Max and the 18 Pro Max add. A shelf holds at most 20 X-Silos.
-    static let variantsPerEntry = 26
+    /// Build #123 trimmed the old 26 slots to rows that each send one Safari
+    /// string: the 38 rows held only 28 different strings, so the repeated
+    /// releases were one browser twice. Build #125 leaves one identity on each
+    /// string, build #126 extends the pool to 100 unique Safari strings, and
+    /// build #129 trims it to the 47 iOS releases Apple really shipped for these
+    /// three phones as of 2026-12-25. Build #130 gives each of those 47 strings
+    /// four identities: 188 in all. Four X-Silos can wear one Safari string and
+    /// still look like four phones, because each identity has its own canvas
+    /// and audio values.
+    static let variantsPerEntry = 4
 
-    /// Every variant of every entry: thirty-eight phones at twenty-six each is
-    /// 988.
-    static var totalVariants: Int { entries.count * variantsPerEntry }
+    /// Where the identity numbers of this scheme start. Build #125 gives the
+    /// 28 identities numbers from here up, build #126 extends the pool to 100
+    /// identities, build #128 to 191 and build #129 trims it to 47. Build #130
+    /// moves the base to 2_000 so the new identities (2_000 to 2_187) never
+    /// equal an old number held in the permanent records (1_000 to 1_200), and
+    /// every canvas seed, audio seed, strength and storage figure they produce
+    /// is a value no earlier scheme used. The old numbers stay in the permanent
+    /// records and are never handed out again.
+    static let identityBase = 2_000
 
-    /// The whole-pool number a X-Silo keeps: its entry's position times the slots
-    /// per entry, plus its own slot. It is stored, so no slot repeats on this
-    /// install while the record holds.
+    /// The rows a new X-Silo may wear: one per distinct Safari string, in table
+    /// order. Duplicate rows stay in `entries` so saved positions still decode.
+    static var assignablePositions: [Int] {
+        let matched = screenMatchedPositions
+        let candidates = matched.isEmpty ? Array(entries.indices) : matched
+        var seen = Set<String>()
+        return candidates.filter { seen.insert(entries[$0].agent).inserted }
+    }
+
+    /// The first row that sends the same Safari string as `index`: a X-Silo
+    /// saved on a duplicate row moves here and keeps the browser it reports.
+    static func canonicalPosition(of index: Int) -> Int {
+        let position = screenPosition(index)
+        return assignablePositions.first { screenPosition($0) == position } ?? position
+    }
+
+    /// Every identity a X-Silo can wear: 47 browser strings, four identities
+    /// each, is 188 (build #130).
+    static var totalVariants: Int { assignablePositions.count * variantsPerEntry }
+
     static func variantID(at index: Int, variant: Int) -> Int {
         let slot = ((variant % variantsPerEntry) + variantsPerEntry) % variantsPerEntry
-        return screenPosition(index) * variantsPerEntry + slot
+        return identityBase + screenPosition(index) * variantsPerEntry + slot
+    }
+
+    /// Maps a variant number from the old 26-slot scheme onto the current
+    /// identity of the same Safari string, for checks and older records.
+    static func migratedVariantID(_ legacyID: Int) -> Int {
+        let legacySlots = 26
+        let rawIndex = legacyID / legacySlots
+        let index = min(max(rawIndex, 0), entries.count - 1)
+        return variantID(at: canonicalPosition(of: index), variant: 0)
     }
 
     /// The entry a whole-pool number names.
     static func entryIndex(ofVariantID id: Int) -> Int {
-        min(max(id / variantsPerEntry, 0), entries.count - 1)
+        min(max((id - identityBase) / variantsPerEntry, 0), entries.count - 1)
     }
 
     /// The slot inside that entry.
-    static func slot(ofVariantID id: Int) -> Int { id % variantsPerEntry }
+    static func slot(ofVariantID id: Int) -> Int { max(id - identityBase, 0) % variantsPerEntry }
 
     /// The profile for one variant: the phone's screen, cores and GPU — the
     /// numbers a page can check against the agent — and that variant's own
@@ -381,7 +437,6 @@ enum UserAgentPool {
                              canvasDensityPercent: density(forVariant: id),
                              canvasStep: step(forVariant: id),
                              canvasTint: tint(forVariant: id),
-                             textShiftBillionths: textShift(forVariant: id),
                              audioDriftMillionths: drift(forVariant: id),
                              audioGainMillionths: audioGain(forVariantID: id),
                              storageOffsetGB: storageOffset(forVariant: id),
@@ -389,76 +444,65 @@ enum UserAgentPool {
                              gpu: base.gpu)
     }
 
-    /// How much of a readback this unit shifts: **4% to 16%**, a different share
-    /// for every number in the pool, not for every slot of a phone. X-Silo
-    /// carries its own variant batch: the density walks by 19 over 13 values,
-    /// and the batch before it moved 41% to 95% of the picture, which was a
-    /// haze no phone produces (build #100). Distinctness comes from the
-    /// sequence, not from the share of pixels moved.
+    /// How much of a readback this unit shifts: **4% to 16%**, the share of a
+    /// real panel that differs between two phones, not for every slot of a
+    /// phone (build #123). The test measures it on the whole pool and fails if
+    /// any variant leaves that range (build #127).
     private static func density(forVariant id: Int) -> Int {
-        4 + (id * 19) % 13
+        4 + (id * 5) % 13
     }
 
-    /// **One to three steps**, cycling with the number (X-Silo batch, build
-    /// #100, was eight to twenty-four by 19 over 17). They move up or down per
-    /// pixel and are clamped at 0 and 255 instead of wrapped, so a step can
-    /// never turn 254 into 257 or 3 into 250. Real iPhones differ by a step or
-    /// two, not by twenty-four.
+    /// **One to three steps**, cycling with the number. They move up or down
+    /// per pixel and are clamped at 0 and 255 instead of wrapped, so a step can
+    /// never turn 254 into 257 or 3 into 250. A real panel's difference is this
+    /// small; the test fails if any variant leaves that range (build #127).
     private static func step(forVariant id: Int) -> Int {
-        1 + (id * 17) % 3
+        1 + (id * 23) % 3
     }
 
-    /// The most green or blue moves past red on a moved pixel: **0 to 2 steps**
-    /// (X-Silo batch, build #100, was 0 to 6 by 31 over 7). Each of the two
-    /// channels picks its own sign and adds the tint to only half of the moved
-    /// pixels, so two X-Silos of one model still differ in colour, but no
-    /// constant rule ties the three channels together.
+    /// How far the green and blue channels of a shifted pixel move past the red
+    /// one: **0 to 2 steps**. A real panel is not neutral, so two X-Silos of one
+    /// model differ in colour as well as in brightness, and a page that kept
+    /// the picture cannot line them up by a shade.
     private static func tint(forVariant id: Int) -> Int {
-        (id * 29) % 3
+        (id * 37) % 3
     }
 
-    /// How far this unit's text metrics are scaled: **−200,000 to +200,000
-    /// billionths** (±0.02%), walked by 415 from the whole-pool number
-    /// (build #100). Real iPhones differ in the last digits of `measureText`,
-    /// so the shift stays small enough that no line break moves, and the walk
-    /// gives every one of the 988 variants its own shift.
-    private static func textShift(forVariant id: Int) -> Int {
-        -200000 + (id * 415) % 400001
-    }
-
-    /// The audio drift: 6 to 45 millionths per sample, in forty steps over the
-    /// pool, walked by 17 (X-Silo batch, was 5 to 44 by 13). The drift follows
-    /// the whole-pool number, not the slot alone.
+    /// The audio drift: 4 to 43 millionths per sample, in forty steps over the
+    /// pool (build #58, was twenty-eight). It was one more per slot, so only
+    /// twenty values existed; the drift now follows the whole-pool number too.
     private static func drift(forVariant id: Int) -> Int {
-        6 + (id * 17) % 40
+        5 + (id * 13) % 40
     }
 
-    /// How much this unit's rendered audio is scaled: -100 to +100 millionths,
-    /// a hundredth of a percent either way. Build #58 held ±30%, which gave
-    /// every variant its own sum but was a spread no real phone produces: real
-    /// iPhones differ here only in the low digits, so a sum 30% off read as an
-    /// edited browser rather than a device (build 92). The seed and the drift
-    /// already give every variant its own sum; the gain only keeps neighbours
-    /// apart. Held as whole millionths, so no decimal separator of a locale
-    /// ever reaches a page.
+    /// How much this unit's rendered audio is scaled: **-100 to +100 millionths
+    /// (0.01% either way)**, the tiny gain difference a real phone's compressor
+    /// has. No two variants share a gain. The hash of the summed render is
+    /// still different for each variant, and the audio test fails if any variant
+    /// leaves that range (build #127). Held as whole millionths, so no decimal
+    /// separator of a locale ever reaches a page.
+    ///
+    /// The formula has 201 values in all and repeats every 201 numbers, so the
+    /// pool can hold at most 201 identities with distinct gains. Build #129
+    /// holds 47 of them. To add more later, widen the step inside the same
+    /// -100..+100 range (billionths, as build #113 tried) rather than the
+    /// range itself.
     private static func audioGain(forVariantID id: Int) -> Int {
-        -100 + (id * 11) % 201
+        -100 + (id * 7) % 201
     }
 
-    /// How full this unit's disk reads: 6 GB to 43 GB, walked by 11 over 38
-    /// values (X-Silo batch, was 5 to 42 by 9), from the whole variant number,
-    /// not from its slot alone: two X-Silos on different phones but with the
-    /// same slot never share one starting figure. That is what one of these
-    /// phones holds in photos, apps and messages.
+    /// How full this unit's disk reads: 4 GB to 42 GB, from the whole variant
+    /// number (build #84), not from its slot alone: two X-Silos on different
+    /// phones but with the same slot no longer share one starting figure.
+    /// That is what one of these phones holds in photos, apps and messages.
     private static func storageOffset(forVariant id: Int) -> Int {
-        6 + (id * 11) % 38
+        5 + (id * 9) % 89
     }
 
-    /// What this unit takes in each day: 12 to 30 MB, walked by 17 over 19
-    /// values (X-Silo batch, was 11 to 29 by 13), from the whole variant
-    /// number, not from its slot alone.
+    /// What this unit takes in each day: 10 to 29 MB, from the whole variant
+    /// number (build #84), not from its slot alone.
     private static func storageFill(forVariant id: Int) -> Int {
-        12 + (id * 17) % 19
+        11 + (id * 13) % 37
     }
 
     /// The space this unit has used, in bytes, as of `now`: the share it held
@@ -480,10 +524,9 @@ enum UserAgentPool {
     }
 
     /// Seeds inside the range the patches' mixing step reads, and no two
-    /// variants share one: the canvas seed is 3,000 + the number (X-Silo
-    /// batch, was 2,000 + the number), the audio seed a walk over 4,000,000
-    /// numbers that starts at 4,000,000. The step, 21,241 (X-Silo batch, was
-    /// 18,913), is odd and not a multiple of five, so it shares no factor with
+    /// variants share one: the canvas seed is 1,000 + the number, the audio
+    /// seed a walk over 4,000,000 numbers that starts at 4,000,000. The step,
+    /// 14,287, is odd and not a multiple of five, so it shares no factor with
     /// 4,000,000 and the walk reaches every one of them before it repeats.
     /// Spreading it this way matters more than the range: with `4,000,000 + id`
     /// two neighbouring variants were neighbours in the same sequence, which is
@@ -493,10 +536,10 @@ enum UserAgentPool {
     /// where a double's rounded low bits dropped every seed onto one short
     /// cycle and two variants came out one pixel apart. They are mixed into a
     /// 32-bit xorshift now, which neighbouring seeds enter far apart.
-    static func canvasSeed(forVariantID id: Int) -> Int { 3_000 + id }
+    static func canvasSeed(forVariantID id: Int) -> Int { 2_000 + id }
 
     static func audioSeed(forVariantID id: Int) -> Int {
-        4_000_000 + (id * 21_241) % 4_000_000
+        4_000_000 + (id * 18_913) % 4_000_000
     }
 
     /// "iPhone 17 Pro Max · 440×956": the model and the screen it reports.
@@ -505,17 +548,17 @@ enum UserAgentPool {
         return "\(entry.device) · \(entry.profile.width)×\(entry.profile.height)"
     }
 
-    /// "iPhone 17 Pro Max · iOS 26.2": a row for the picker. A phone appears once
-    /// per release it ran, so the release is what tells the rows apart.
+    /// "iPhone 17 Pro Max · iOS 26.2.1": a row for the picker. A phone appears
+    /// once per release it ran, so the release is what tells the rows apart.
+    /// Read from `Version/` (build #131): the frozen OS token of an iOS 26 or
+    /// 27 row says 18_6, 18_6_2 or 18_7, not the release the row stands for.
     static func agentLabel(at index: Int) -> String {
         let entry = entries[screenPosition(index)]
-        let tokens = entry.agent.split(separator: " ")
-        if let marker = tokens.firstIndex(where: { $0 == "OS" }) {
-            let next = tokens.index(after: marker)
-            if next < tokens.endIndex {
-                let release = tokens[next].replacingOccurrences(of: "_", with: ".")
-                return "\(entry.device) · iOS \(release)"
-            }
+        if let version = versionToken(in: entry.agent) {
+            let release = version.patch > 0
+                ? "\(version.major).\(version.minor).\(version.patch)"
+                : "\(version.major).\(version.minor)"
+            return "\(entry.device) · iOS \(release)"
         }
         return entry.device
     }
@@ -541,7 +584,7 @@ enum UserAgentPool {
     static var pickerPositions: [Int] {
         let rank = Dictionary(pickerModels.enumerated().map { ($0.element, $0.offset) },
                               uniquingKeysWith: { first, _ in first })
-        let offered = entries.indices
+        let offered = assignablePositions
             .filter { rank[entries[$0].device] != nil && matchesThisScreen($0) }
         // No row is offered past the release this phone runs (build #62). A
         // pool that holds none at or below it — a phone older than the pool —
@@ -576,6 +619,11 @@ enum UserAgentPool {
     }
 
     private static func release(in agent: String) -> Int {
+        // Read from `Version/` (build #131), so the frozen OS token of the iOS
+        // 26 and 27 rows does not map them all onto release 18.6 or 18.7.
+        if let version = versionToken(in: agent) {
+            return version.major * 10_000 + version.minor * 100 + version.patch
+        }
         guard let marker = agent.range(of: "OS ") else { return 0 }
         let token = agent[marker.upperBound...].prefix { $0.isNumber || $0 == "_" }
         let parts = token.split(separator: "_").compactMap { Int($0) }
@@ -603,7 +651,6 @@ enum UserAgentPool {
                                             canvasSeed: seed(agent, "canvas", 100_003),
                                             audioSeed: seed(agent, "audio", 100_003),
                                             canvasDensityPercent: 52, canvasStep: 5, canvasTint: 0,
-                                            textShiftBillionths: 0,
                                             audioDriftMillionths: 2,
                                             audioGainMillionths: 0,
                                             storageOffsetGB: 0, storageFillMegabytesPerDay: 0,

@@ -1,8 +1,6 @@
 /* French (build #53). Only the plain labels: a sentence with a value in it is
    built in code, so it is not a key here. */
 "About" = "À propos";
-"Account" = "Compte";
-"Account server" = "Serveur du compte";
 "Again" = "Encore";
 "Anti-Fingerprinting" = "Anti-empreinte";
 "Authentication" = "Authentification";
@@ -10,7 +8,6 @@
 "Bot checks" = "Contrôles anti-robot";
 "Browsing" = "Navigation";
 "X-Silo" = "X-Silo";
-"X-Silo account" = "Compte X-Silo";
 "Check every X-Silo" = "Vérifier chaque X-Silo";
 "Checking the proxy…" = "Vérification du proxy…";
 "Clear All Cache" = "Vider le cache";
@@ -43,10 +40,7 @@
 "Proxies" = "Proxys";
 "Reading…" = "Lecture…";
 "Server" = "Serveur";
-"Sign in" = "Se connecter";
 "Storage" = "Stockage";
-"Sync" = "Synchronisation";
-"Sync now" = "Synchroniser";
 "Tapped links" = "Liens ouverts";
 "Variants used" = "Variantes";
 "Verdict" = "Verdict";

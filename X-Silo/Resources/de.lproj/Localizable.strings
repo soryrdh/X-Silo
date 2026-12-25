@@ -1,8 +1,6 @@
 /* German (build #53). Only the plain labels: a sentence with a value in it is
    built in code, so it is not a key here. */
 "About" = "Über";
-"Account" = "Konto";
-"Account server" = "Kontoserver";
 "Again" = "Nochmal";
 "Anti-Fingerprinting" = "Anti-Fingerprinting";
 "Authentication" = "Anmeldung";
@@ -10,7 +8,6 @@
 "Bot checks" = "Bot-Prüfungen";
 "Browsing" = "Surfen";
 "X-Silo" = "X-Silo";
-"X-Silo account" = "X-Silo-Konto";
 "Check every X-Silo" = "Alle X-Silos prüfen";
 "Checking the proxy…" = "Proxy wird geprüft…";
 "Clear All Cache" = "Cache leeren";
@@ -43,10 +40,7 @@
 "Proxies" = "Proxys";
 "Reading…" = "Wird gelesen…";
 "Server" = "Server";
-"Sign in" = "Anmelden";
 "Storage" = "Speicher";
-"Sync" = "Synchronisierung";
-"Sync now" = "Jetzt synchronisieren";
 "Tapped links" = "Getippte Links";
 "Variants used" = "Varianten";
 "Verdict" = "Ergebnis";

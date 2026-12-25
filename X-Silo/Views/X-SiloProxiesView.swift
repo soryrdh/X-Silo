@@ -30,24 +30,6 @@ struct SiloProxiesView: View {
                 }
             }
 
-            // A proxy ticked on two X-Silos is one network to a bot check such
-            // as AWS WAF, which scores the two X-Silos as one visitor (build 93).
-            let sharedWarnings = store.sharedProxyWarnings(for: silo)
-            if !sharedWarnings.isEmpty {
-                Section {
-                    ForEach(sharedWarnings, id: \.self) { warning in
-                        Label(warning, systemImage: "exclamationmark.triangle.fill")
-                            .font(.footnote)
-                            .foregroundStyle(.orange)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                } header: {
-                    Text("Shared proxy")
-                } footer: {
-                    Text("Give each X-Silo its own proxy, or untick it here.")
-                }
-            }
-
             Section {
                 LabeledContent("In use now", value: activeProxy?.name ?? "Direct connection")
                 if let proxy = activeProxy {

@@ -73,12 +73,13 @@ struct BrowserScreen: View {
         .toolbar(.hidden, for: .navigationBar)
         .onAppear {
             store.markOpened(silo)
-            // No automatic exit-region search runs while this X-Silo is on
-            // screen (build 95).
-            store.enterCellu()
             // Opening the X-Silo again lets its frozen pages continue and puts
             // the real proxy back on their stores (build #86).
             store.sessions.thaw(silo.id)
+            // The phone's VPN may have moved since the app was last looked at,
+            // so where this connection exits is asked again here. A fresh
+            // answer costs nothing; a stale one names another country.
+            store.detectDirectRegion()
             restore()
         }
         .onChange(of: persona) { _, _ in rebuild() }
@@ -99,14 +100,13 @@ struct BrowserScreen: View {
             // Minimizing freezes every page of this X-Silo and cuts its internet
             // until it is opened again (build #86).
             store.sessions.freeze(silo.id)
-            // Leaving the X-Silo is when an exit answer saved while it was open
-            // is applied (build 95).
-            store.leaveCellu()
         }
         .onChange(of: scenePhase) { _, phase in
             // Leaving the app with a X-Silo on screen (the phone's home button)
             // freezes it the same way; coming back into the app lets it run.
-            if phase == .background {
+            // Inactive is included: the app is already leaving the screen when
+            // the home button is pressed or the phone is locked (build #124).
+            if phase == .background || phase == .inactive {
                 store.sessions.freeze(silo.id)
             } else if phase == .active {
                 store.sessions.thaw(silo.id)
@@ -224,7 +224,7 @@ struct BrowserScreen: View {
     private func requestExit(force: Bool) {
         exitProbeFailed = false
         if let proxy = store.proxy(for: silo), proxy.isUsable {
-            store.detectRegion(for: proxy.id, force: force, required: true) { [self] in
+            store.detectRegion(for: proxy.id, force: force) { [self] in
                 DispatchQueue.main.async { [self] in
                     if self.store.proxy(for: self.silo)?.region == nil {
                         self.exitProbeFailed = true
@@ -234,7 +234,7 @@ struct BrowserScreen: View {
                 }
             }
         } else {
-            store.detectDirectRegion(force: force, required: true) { [self] _ in
+            store.detectDirectRegion(force: force) { [self] _ in
                 DispatchQueue.main.async { [self] in
                     if self.store.directRegion == nil {
                         self.exitProbeFailed = true
@@ -246,11 +246,22 @@ struct BrowserScreen: View {
         }
     }
 
-    /// Builds one tab's view with the persona this X-Silo has now. A proxy's exit
-    /// is asked for only when it is not known yet, from `requestExit`; no exit
-    /// search runs while this X-Silo is on screen (build 95).
+    /// Builds one tab's view with the persona this X-Silo has now. A proxy whose
+    /// saved exit is old is asked again in the background; the page opens on
+    /// the saved answer and is rebuilt if the exit moved (build #76).
     private func open(_ tab: BrowserTabs.Tab) {
-        models[tab.id] = store.sessions.model(for: resolved, tab: tab.id, startURL: tab.url)
+        if let proxy = store.proxy(for: silo) {
+            store.detectRegion(for: proxy.id)
+        }
+        // A tab that already has a live (possibly frozen) web view is shown
+        // again as it is: its page, history and scroll stay where they were and
+        // nothing is loaded. Only a tab with no view yet starts on its URL
+        // (build #123: before this, every return to the X-Silo reloaded the tab).
+        if store.sessions.hasModel(for: tab.id) {
+            models[tab.id] = store.sessions.model(for: resolved, tab: tab.id, startURL: nil)
+        } else {
+            models[tab.id] = store.sessions.model(for: resolved, tab: tab.id, startURL: tab.url)
+        }
     }
 
     /// Builds the tab on screen when it has no view yet.

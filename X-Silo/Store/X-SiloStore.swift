@@ -60,21 +60,6 @@ final class SiloStore: ObservableObject {
     /// it for the same saved answer.
     private var exitProbeRunning = false
 
-    /// How many X-Silo screens are on screen. Automatic exit-region searches
-    /// stop while the reader is inside a X-Silo (build 95).
-    private var cellusOnScreen = 0
-
-    /// Set once an automatic direct exit search has run in this launch, so the
-    /// phone's own connection is asked only once (build 95).
-    private var directExitSearched = false
-
-    /// A direct exit answer that arrived while a X-Silo was on screen. It is
-    /// saved at once, and applied when the X-Silo closes, so the page the
-    /// reader is using is not rebuilt under them (build 95).
-    private var pendingDirectRegion: ProxyRegion? = nil
-    private var pendingDirectTunnel: String? = nil
-    private var pendingDirectClear = false
-
     /// Screens waiting for the direct exit probe to settle, told when it does
     /// (build #78).
     private var directProbeWaiters: [(ProxyProbeError?) -> Void] = []
@@ -122,10 +107,15 @@ final class SiloStore: ObservableObject {
     /// An app-level key, so deleting a X-Silo or clearing its data does not give
     /// its pair back. Deleting the app does, which is the reset asked for.
     private static let usedVariantsKey = "xsilo.usedVariants"
+    /// The identity scheme this install last migrated to (build #125: one
+    /// identity on each unique Safari string; build #130: four identities on
+    /// each of the 47 Safari strings).
+    private static let variantSchemeKey = "xsilo.variantScheme"
+    private static let variantScheme = 4
 
     /// The most X-Silos one install may hold at a time (build #50). The pool of
-    /// identities is small on purpose, so the shelf is capped where the pool
-    /// still has room: 20 live X-Silos, 280 identities.
+    /// identities is small on purpose, so the shelf is capped below it: 20 live
+    /// X-Silos on 28 identities, one for each unique Safari string.
     static let maxCellus = 20
     /// The device numbers this install has handed out. An app-level key, like
     /// the variant record: deleting a X-Silo does not give its number back, and
@@ -231,13 +221,6 @@ final class SiloStore: ObservableObject {
     /// the typing pauses instead of once per keystroke.
     private var notesSave: DispatchWorkItem?
 
-    /// The account this install is signed in to, and the shelf it keeps.
-    private(set) lazy var sync: SyncEngine = SyncEngine(store: self)
-
-    /// False until the initialiser has finished, so loading the saved files at
-    /// launch never reaches for the account engine.
-    private var syncReady = false
-
     /// The live web views of the books. Keeping them is what lets a book reopen
     /// on the page it was left on instead of starting again at its home page.
     private(set) lazy var sessions: BrowserSessions = {
@@ -298,6 +281,8 @@ final class SiloStore: ObservableObject {
         // Before anything reads or writes a position: saved ones were written
         // in the old hand-out order.
         migrateUserAgentOrderIfNeeded()
+        normalizeUserAgents()
+        migrateVariantSchemeIfNeeded()
         let assigned = Set(silos.map(\.userAgentIndex))
         if !assigned.isSubset(of: usedUserAgentIndices) {
             usedUserAgentIndices.formUnion(assigned)
@@ -306,7 +291,6 @@ final class SiloStore: ObservableObject {
         if let data = UserDefaults.standard.data(forKey: SiloStore.directRegionKey) {
             directRegion = try? JSONDecoder().decode(ProxyRegion.self, from: data)
         }
-        normalizeUserAgents()
         seedVariantsForExistingSilos()
         // A shelf restored from a backup, synced from another phone or saved by a
         // build before #48 can hold two X-Silos on one identity, or one on an
@@ -323,6 +307,11 @@ final class SiloStore: ObservableObject {
         }
         if webrtcChanged { persist() }
         seedDeviceNumbersForExistingSilos()
+        // Every X-Silo on the shelf has a permanent identity row from this build
+        // on, so its values can never be handed to a newer X-Silo (build #123).
+        for silo in silos where !silo.isEphemeral && !silo.isTemporary {
+            CelluLedger.record(silo)
+        }
         // A book that arrived on a recycled store — restored from a backup,
         // synced from another phone, or saved by a build before handouts were
         // recorded — still has to be wiped before its first page, or it opens
@@ -350,7 +339,6 @@ final class SiloStore: ObservableObject {
         launchAttempts = UserDefaults.standard.integer(forKey: SiloStore.launchAttemptKey)
         UserDefaults.standard.set(launchAttempts + 1, forKey: SiloStore.launchAttemptKey)
         startPathMonitor()
-        syncReady = true
     }
 
     /// Watches the phone's own network path and asks where it exits again when
@@ -415,43 +403,89 @@ final class SiloStore: ObservableObject {
         return changed
     }
 
-    /// Every book wears a phone of its own: two books reporting the same one
-    /// are two books that look like the same browser. This repairs a file
-    /// written by an earlier build, or by a copy that landed on an agent
-    /// another book already had, so no book shares a phone after a launch.
+    /// Every X-Silo wears a phone of its own: at most `variantsPerEntry` (4)
+    /// X-Silos share one Safari string, each on a different identity of it.
+    /// More than that on one string looks like one browser counted twice. This
+    /// repairs a file written by an earlier build, or by a copy that landed on
+    /// an agent another book already had, so no book goes over the limit after
+    /// a launch.
     ///
     /// The comparison is on the agent string, not on the pool position. Three
     /// rows send one string — 27.2.1 ran on all three phones — so two books on
-    /// two positions were still one browser to a page. As of build #40 a free
-    /// position must also carry a string no other book wears, which is what
-    /// makes the second X-Silo a second device.
+    /// two positions were still one browser to a page.
     private func normalizeUserAgents() {
-        guard silos.count > 1 else { return }
-        var taken = Set<Int>()
-        var takenAgents = Set<String>()
+        // Build #123 kept only the 28 rows with a distinct Safari string; build
+        // #129 has 47 such rows. Build #130 gives each string four identities,
+        // so up to four X-Silos may wear one string. A X-Silo on a duplicate row
+        // moves to the first row with the same string (same browser it already
+        // reports); a X-Silo past the fourth on a string moves to a free one.
+        let usable = UserAgentPool.assignablePositions
+        var takenCount: [String: Int] = [:]
         var changed = false
         for index in silos.indices {
-            let position = silos[index].userAgentIndex
-            let agent = UserAgentPool.agent(at: position)
-            guard takenAgents.contains(agent) else {
-                taken.insert(position)
-                takenAgents.insert(agent)
+            let canonical = UserAgentPool.canonicalPosition(of: silos[index].userAgentIndex)
+            let agent = UserAgentPool.agent(at: canonical)
+            let worn = takenCount[agent, default: 0]
+            if usable.contains(canonical) && worn < UserAgentPool.variantsPerEntry {
+                if silos[index].userAgentIndex != canonical {
+                    silos[index].userAgentIndex = canonical
+                    changed = true
+                }
+                takenCount[agent] = worn + 1
                 continue
             }
-            // A phone picked by hand never lets two X-Silos share one browser
-            // (build #84): a duplicate moves to a free phone like any other.
-            // The book no longer counts as hand-picked after the move.
             if silos[index].userAgentChosen { silos[index].userAgentChosen = false }
-            let free = UserAgentPool.allPositions.filter {
-                !taken.contains($0) && !takenAgents.contains(UserAgentPool.agent(at: $0))
+            let free = usable.filter {
+                takenCount[UserAgentPool.agent(at: $0), default: 0] < UserAgentPool.variantsPerEntry
             }
-            guard let pick = free.randomElement() else { continue }
+            guard let pick = free.randomElement() else {
+                silos[index].userAgentIndex = canonical
+                continue
+            }
             silos[index].userAgentIndex = pick
-            taken.insert(pick)
-            takenAgents.insert(UserAgentPool.agent(at: pick))
+            let picked = UserAgentPool.agent(at: pick)
+            takenCount[picked, default: 0] += 1
             changed = true
         }
+        let mapped = Set(usedUserAgentIndices.map { UserAgentPool.canonicalPosition(of: $0) })
+        if mapped != usedUserAgentIndices {
+            usedUserAgentIndices = mapped
+            persistUsedUserAgents()
+        }
         if changed { persist() }
+    }
+
+    /// Moves every saved X-Silo onto the four-identities-per-Safari-string
+    /// scheme once (build #130). Old identity numbers stay in the permanent
+    /// records and are never handed out again; each X-Silo on the shelf keeps
+    /// its own Safari string and takes the first free identity on it. The
+    /// used-identity list is rebuilt from the migrated shelf, because every old
+    /// identity number is retired.
+    private func migrateVariantSchemeIfNeeded() {
+        let saved = UserDefaults.standard.integer(forKey: SiloStore.variantSchemeKey)
+        guard saved < SiloStore.variantScheme else { return }
+        usedVariantIDs = []
+        for index in silos.indices {
+            silos[index].variant = 0
+            silos[index].userAgentIndex = UserAgentPool.canonicalPosition(of: silos[index].userAgentIndex)
+            if !assignVariant(to: &silos[index]) {
+                usedVariantIDs.insert(silos[index].variantID)
+            }
+        }
+        // The check record keeps the old identity numbers, which no new number
+        // can equal: a checked X-Silo on an old number still blocks that old
+        // identity, and the new identities are fresh values.
+        persistUsedVariants()
+        persist()
+        UserDefaults.standard.set(SiloStore.variantScheme, forKey: SiloStore.variantSchemeKey)
+    }
+
+    /// The home page a new X-Silo starts on: the link saved in Settings > Links
+    /// (build #123). It is the Default Book's home URL, the same link a tapped
+    /// note opens with; fingerprint.com is used only when the field is empty.
+    var defaultHomeURL: String {
+        let saved = defaultBookTemplate.homeURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        return saved.isEmpty ? "https://fingerprint.com/" : saved
     }
 
     // MARK: - Silos
@@ -471,7 +505,7 @@ final class SiloStore: ObservableObject {
             draft.userAgentIndex = pinned
             draft.userAgentChosen = true
         } else {
-            draft.userAgentIndex = nextUserAgentIndex()
+            draft.userAgentIndex = nextUserAgentIndex(excluding: draft.id)
         }
         // A fresh canvas and audio slot whatever the phone is, so a new X-Silo of
         // a pinned model is a new visitor of it and not a copy of the last one.
@@ -489,7 +523,7 @@ final class SiloStore: ObservableObject {
         // once every pool entry is worn; that is a phone, not an identity.
         var attempts = 0
         while !sharedDetails(of: draft).isEmpty && attempts < 80 {
-            assignVariant(to: &draft)
+            guard assignVariant(to: &draft) else { break }
             claimDeviceNumber(for: &draft)
             attempts += 1
         }
@@ -506,13 +540,19 @@ final class SiloStore: ObservableObject {
         return changed
     }
 
-    /// True when no X-Silo on the shelf and no row in the check record wears this
-    /// identity. A retired ID is never free: it was handed out once, so a later
-    /// X-Silo that lands on it is the same visitor to the site that saw it.
+    /// True when no X-Silo on the shelf and no row in the permanent records wears
+    /// this identity or this Safari string. A retired ID is never free: it was
+    /// handed out once, so a later X-Silo that lands on it is the same visitor to
+    /// the site that saw it. The Safari string is checked too (build #126), so a
+    /// deleted X-Silo's browser string is never handed to a newer X-Silo.
     private func identityIsFree(_ silo: Silo) -> Bool {
         if silos.contains(where: { $0.id != silo.id && $0.variantID == silo.variantID }) {
             return false
         }
+        // Build #130: four identities share one Safari string, so wearing a
+        // string another X-Silo wears is not a clash. The identity number is:
+        // the shelf, the permanent record and the check record all block it.
+        if CelluLedger.holds(variantID: silo.variantID, excluding: silo.id) { return false }
         return !VisitorLedger.holds(variantID: silo.variantID, excluding: silo.id)
     }
 
@@ -536,7 +576,8 @@ final class SiloStore: ObservableObject {
         for other in silos where other.id != silo.id {
             let worn = UserAgentPool.profile(at: other.userAgentIndex, variant: other.variant)
             if other.storageID == silo.storageID { shared.append("store with \(other.name)") }
-            if other.userAgent == silo.userAgent { shared.append("user agent with \(other.name)") }
+            // Build #130: four identities share one Safari string, so the
+            // string itself is not a repeat; the identity and its readings are.
             if other.variantID == silo.variantID { shared.append("variant with \(other.name)") }
             if other.deviceNumber == silo.deviceNumber { shared.append("device number with \(other.name)") }
             if other.deviceIdentifier == device { shared.append("device ID with \(other.name)") }
@@ -557,12 +598,12 @@ final class SiloStore: ObservableObject {
             if worn.audioSeed == profile.audioSeed && worn.audioGainMillionths == profile.audioGainMillionths {
                 shared.append("audio with \(other.name)")
             }
-            // The text reading is this unit's metric shift (build #100): two
-            // units that agree on it answer measureText with the same numbers.
-            if worn.textShiftBillionths == profile.textShiftBillionths {
-                shared.append("text metrics with \(other.name)")
+            if worn.storageOffsetGB == profile.storageOffsetGB
+                && worn.storageFillMegabytesPerDay == profile.storageFillMegabytesPerDay {
+                shared.append("storage with \(other.name)")
             }
         }
+        shared.append(contentsOf: CelluLedger.sharedDetails(of: silo))
         for row in VisitorLedger.load() where row.siloID != silo.id.uuidString {
             if row.variantID == silo.variantID { shared.append("variant ID with \(row.name)") }
             if let recorded = row.deviceID, recorded == device {
@@ -604,7 +645,7 @@ final class SiloStore: ObservableObject {
         guard let model = fingerprintDefaults.pinnedModel else { return nil }
         let engine = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
         let rows = UserAgentPool.screenMatchedPositions(ofModel: model)
-            .filter { UserAgentPool.iosMajor(at: $0) <= engine }
+            .filter { UserAgentPool.assignablePositions.contains($0) && UserAgentPool.iosMajor(at: $0) <= engine }
         guard !rows.isEmpty else { return nil }
         // A release no other book wears is preferred, so two books of one model
         // look like two units of it; their slots differ in any case.
@@ -644,38 +685,33 @@ final class SiloStore: ObservableObject {
             silo.usesFingerprintDefaults = true
         }
         if silo.userAgentIndexFlag == nil {
-            silo.userAgentIndex = nextUserAgentIndex()
+            silo.userAgentIndex = nextUserAgentIndex(excluding: silo.id)
         } else {
-            // A phone picked by hand is the reader's choice, but never one
-            // another X-Silo already reports (build #84): a duplicate takes a
-            // free phone instead.
-            let heldAgents = Set(silos.map { UserAgentPool.agent(at: $0.userAgentIndex) })
-            if heldAgents.contains(UserAgentPool.agent(at: silo.userAgentIndex)) {
-                silo.userAgentIndex = nextUserAgentIndex(avoiding: silo.userAgentIndex)
-                silo.userAgentChosen = false
-            } else {
-                // The phone is remembered as used, so the next new book gets a
-                // different one even though this one was chosen by hand.
-                usedUserAgentIndices.insert(silo.userAgentIndex)
-                persistUsedUserAgents()
-            }
+            // A phone picked by hand keeps its Safari string while that string
+            // has a free identity (build #130: four identities per string);
+            // the assignment below takes a free identity on it. When every
+            // identity on the string is worn or retired, it takes another one.
+            usedUserAgentIndices.insert(silo.userAgentIndex)
+            persistUsedUserAgents()
         }
+        // Build #130: each Safari string holds four identities. A string a
+        // deleted X-Silo wore may be worn again on a free identity; an identity
+        // number the permanent record holds is never handed out again.
         if let slot = silo.variantFlag {
-            // A X-Silo that arrived with a slot keeps it only when it has never
-            // been worn and the check record does not hold it (build #89): a
-            // synced shelf or a blueprint can carry a retired slot. Either
-            // way the pair is marked used, so a new X-Silo never wears it.
+            // A X-Silo that arrived with a slot keeps it when that identity is
+            // free, and the identity is marked used so a new one never wears it.
             let id = UserAgentPool.variantID(at: silo.userAgentIndex, variant: slot)
-            let worn = silos.contains { $0.variantID == id }
-            if worn || VisitorLedger.holds(variantID: id, excluding: silo.id) {
-                assignVariant(to: &silo)
-            } else {
+            if !usedVariantIDs.contains(id) && !CelluLedger.holds(variantID: id, excluding: silo.id) {
                 usedVariantIDs.insert(id)
                 persistUsedVariants()
+                silo.variant = slot
+            } else {
+                assignVariant(to: &silo)
             }
         } else {
             assignVariant(to: &silo)
         }
+        guard identityIsFree(silo) else { return false }
         // A device number of its own, whatever phone it reports: two books of
         // one model are two devices, not one counted twice.
         claimDeviceNumber(for: &silo)
@@ -707,6 +743,7 @@ final class SiloStore: ObservableObject {
         silo.pendingHistory = nil
         silos.append(silo)
         persist()
+        CelluLedger.record(silo)
         // The history goes in under the new X-Silo's identifier, newest first
         // and cut to the same limit a visit keeps. A memory-only X-Silo keeps
         // its list in memory only, which `persistHistory` already respects.
@@ -1087,7 +1124,7 @@ final class SiloStore: ObservableObject {
     /// The collision that walk was written to avoid cannot happen here, because
     /// the candidates are already the positions no book holds and no book's
     /// string matches, so a random draw from them is a new phone every time.
-    private func nextUserAgentIndex(avoiding current: Int? = nil) -> Int {
+    private func nextUserAgentIndex(avoiding current: Int? = nil, excluding siloID: UUID? = nil) -> Int {
         // The record of shown phones is never cleared (build #49). It used to be
         // wiped once every pool entry was worn, so a later X-Silo sent a user
         // agent another X-Silo already sent; one screen, one GPU and one core
@@ -1097,8 +1134,16 @@ final class SiloStore: ObservableObject {
         // no WebGPU at all — so a new book is never handed one. Saved books
         // keep the phone they already wear.
         let engine = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
-        let supported = UserAgentPool.allPositions.filter { UserAgentPool.iosMajor(at: $0) <= engine }
-        let all = supported.isEmpty ? UserAgentPool.allPositions : supported
+        let pool = UserAgentPool.assignablePositions.isEmpty ? UserAgentPool.allPositions : UserAgentPool.assignablePositions
+        let supported = pool.filter { UserAgentPool.iosMajor(at: $0) <= engine }
+        let supportedFree = supported.isEmpty ? pool : supported
+        // A Safari string any row in the permanent records has worn is spent for
+        // good (build #126), even when that X-Silo was deleted. The X-Silo asking
+        // for its own new identity may reuse its own old strings.
+        let recordFree = supportedFree.filter {
+            !CelluLedger.holds(agent: UserAgentPool.agent(at: $0), excluding: siloID)
+        }
+        let all = recordFree.isEmpty ? supportedFree : recordFree
         let held = Set(silos.map(\.userAgentIndex))
         var candidates = all.filter { !held.contains($0) && $0 != current }
         if candidates.isEmpty {
@@ -1118,7 +1163,7 @@ final class SiloStore: ObservableObject {
         // the choice is random: a known order is a device anyone holding the
         // shelf can name before the X-Silo exists.
         let unseen = candidates.filter { !usedUserAgentIndices.contains($0) }
-        let pick = (unseen.isEmpty ? candidates : unseen).randomElement() ?? poolStart
+        let pick = (unseen.isEmpty ? candidates : unseen).randomElement() ?? all.first ?? poolStart
         usedUserAgentIndices.insert(pick)
         persistUsedUserAgents()
         return pick
@@ -1204,16 +1249,16 @@ final class SiloStore: ObservableObject {
     }
 
     /// The lowest slot of this entry that no X-Silo has worn, marked used.
-    private func claimVariant(forAgent index: Int) -> Int? {
+    private func claimVariant(forAgent index: Int, excluding siloID: UUID? = nil) -> Int? {
+        let position = UserAgentPool.canonicalPosition(of: index)
+        guard UserAgentPool.assignablePositions.contains(position) else { return nil }
+        // Build #130: a string holds variantsPerEntry (4) identities, so a
+        // deleted X-Silo's string may be worn again on a free identity; its own
+        // identity number stays spent in the permanent record.
         for slot in 0..<UserAgentPool.variantsPerEntry {
-            let id = UserAgentPool.variantID(at: index, variant: slot)
-            // A variant the check record already holds, live or retired, is
-            // never handed out again (build #89), even when this install's own
-            // used list has lost it (a synced shelf, a restored backup).
-            if VisitorLedger.holds(variantID: id, excluding: nil) { continue }
-            // A variant another X-Silo on the shelf wears is never handed out
-            // either, whether or not the used list still holds it (build #89).
-            if silos.contains(where: { $0.variantID == id }) { continue }
+            let id = UserAgentPool.variantID(at: position, variant: slot)
+            // An identity the permanent record holds is never handed out again.
+            if CelluLedger.holds(variantID: id, excluding: siloID) { continue }
             if usedVariantIDs.insert(id).inserted {
                 persistUsedVariants()
                 return slot
@@ -1224,9 +1269,9 @@ final class SiloStore: ObservableObject {
 
     /// The first unused variant anywhere, for when the chosen phone is used up
     /// but the pool is not.
-    private func claimAnyVariant() -> (agent: Int, slot: Int)? {
-        for index in UserAgentPool.allPositions {
-            if let slot = claimVariant(forAgent: index) { return (index, slot) }
+    private func claimAnyVariant(excluding siloID: UUID? = nil) -> (agent: Int, slot: Int)? {
+        for index in UserAgentPool.assignablePositions {
+            if let slot = claimVariant(forAgent: index, excluding: siloID) { return (index, slot) }
         }
         return nil
     }
@@ -1234,38 +1279,33 @@ final class SiloStore: ObservableObject {
     /// Gives a X-Silo its slot. Returns false when all of them have been worn.
     @discardableResult
     private func assignVariant(to silo: inout Silo) -> Bool {
-        if let slot = claimVariant(forAgent: silo.userAgentIndex) {
+        if let slot = claimVariant(forAgent: silo.userAgentIndex, excluding: silo.id) {
+            silo.userAgentIndex = UserAgentPool.canonicalPosition(of: silo.userAgentIndex)
             silo.variant = slot
             return true
         }
-        guard let picked = claimAnyVariant() else { return false }
+        guard let picked = claimAnyVariant(excluding: silo.id) else { return false }
         silo.userAgentIndex = picked.agent
         silo.variant = picked.slot
         return true
     }
 
     /// A X-Silo saved before variants existed has no slot. It keeps the pair its
-    /// own seed gave it when that pair is free, otherwise takes one never
-    /// used; every shelf X-Silo's pair is marked used, so a synced or restored
-    /// X-Silo's variant is never handed to another one (build #89).
+    /// own seed gave it, and that pair is marked used, so nothing new repeats it.
     private func seedVariantsForExistingSilos() {
         var changed = false
-        var usedChanged = false
-        for index in silos.indices {
-            if silos[index].variantFlag == nil {
-                let slot = silos[index].fingerprintSeed % UserAgentPool.variantsPerEntry
-                silos[index].variant = slot
-                if !identityIsFree(silos[index]) {
-                    assignVariant(to: &silos[index])
-                }
-                changed = true
-                usedChanged = true
-            }
-            if usedVariantIDs.insert(silos[index].variantID).inserted { usedChanged = true }
+        for index in silos.indices where silos[index].variantFlag == nil {
+            let slot = silos[index].fingerprintSeed % UserAgentPool.variantsPerEntry
+            silos[index].variant = slot
+            usedVariantIDs.insert(silos[index].variantID)
+            changed = true
         }
-        if usedChanged { persistUsedVariants() }
-        if changed { persist() }
-        variantsUsed = usedVariantIDs.count
+        if changed {
+            persistUsedVariants()
+            persist()
+        } else if variantsUsed != usedVariantIDs.count {
+            variantsUsed = usedVariantIDs.count
+        }
     }
 
     private static func loadUsedUserAgents() -> Set<Int> {
@@ -1425,7 +1465,7 @@ final class SiloStore: ObservableObject {
         // lands on it is named a repeat instead of passing as new.
         VisitorLedger.retire(silo.id)
         var copy = silos[index]
-        copy.userAgentIndex = nextUserAgentIndex(avoiding: copy.userAgentIndex)
+        copy.userAgentIndex = nextUserAgentIndex(avoiding: copy.userAgentIndex, excluding: copy.id)
         assignVariant(to: &copy)
         // A fresh slot is normally enough, but the record is asked as well: an
         // identity it has retired is never handed out again, so a new identity
@@ -1445,16 +1485,10 @@ final class SiloStore: ObservableObject {
         var silo = silo
         // A X-Silo never answers with the phone's own address (build #49).
         silo.disableWebRTC = true
-        // Two X-Silos never report the same browser (build #84): a phone picked
-        // by hand that another X-Silo already reports is replaced by a free one.
-        let wornAgents = Set(silos.filter { $0.id != silo.id }.map { UserAgentPool.agent(at: $0.userAgentIndex) })
-        if wornAgents.contains(UserAgentPool.agent(at: silo.userAgentIndex)) {
-            silo.userAgentIndex = nextUserAgentIndex(avoiding: silo.userAgentIndex)
-            silo.userAgentChosen = false
-            // The new phone is a new pair: take a free slot and record it as
-            // used, so no later X-Silo gets the same variant on it (build #85).
-            assignVariant(to: &silo)
-        }
+        // A phone picked by hand keeps its Safari string while that string has
+        // a free identity (build #130: four identities per string). When every
+        // identity on it is worn or retired, the block below takes another
+        // free identity, on that string if one is free or on another string.
         // A silo whose options no longer match Settings has its own copy and
         // stops following later changes; one saved back to the defaults starts
         // following them again.
@@ -1481,6 +1515,7 @@ final class SiloStore: ObservableObject {
         }
         silos[index] = silo
         persist()
+        CelluLedger.record(silo)
         // A X-Silo that asks for its exit region is the reader's consent for the
         // one request that answers it, so saving that switch on grants the
         // app-wide permission the Links screen shows and asks straight away.
@@ -1623,9 +1658,13 @@ final class SiloStore: ObservableObject {
         copy.isEphemeral = silo.isEphemeral
         fingerprintDefaults.apply(to: &copy)
         copy.usesFingerprintDefaults = true
-        copy.userAgentIndex = nextUserAgentIndex()
+        copy.userAgentIndex = nextUserAgentIndex(excluding: copy.id)
         copy.userAgentChosen = false
         assignVariant(to: &copy)
+        // Build #130: a copy may share the Safari string of another X-Silo, on a
+        // free identity of that string; an identity in the permanent record is
+        // never handed out again.
+        guard identityIsFree(copy) else { return nil }
         claimDeviceNumber(for: &copy)
         // A stored book can take the empty shell of a deleted one; a memory-only
         // one gets a plain new identifier, since it keeps nothing on disk.
@@ -1728,11 +1767,8 @@ final class SiloStore: ObservableObject {
         } else {
             let held = Set(silos.map(\.userAgentIndex))
             let chosen = defaultBookTemplate.userAgentIndex
-            draft.userAgentIndex = held.contains(chosen) ? nextUserAgentIndex() : chosen
+            draft.userAgentIndex = held.contains(chosen) ? nextUserAgentIndex(excluding: draft.id) : chosen
         }
-        // A fresh canvas and audio pair (build #89): the blueprint's slot is
-        // its own and was already worn, so a link book takes one never used.
-        assignVariant(to: &draft)
         add(draft)
         // The new book may have taken a recycled store, so it is read back
         // from the list rather than returned as the draft.
@@ -1787,14 +1823,12 @@ final class SiloStore: ObservableObject {
         if let data = try? JSONEncoder().encode(book) {
             UserDefaults.standard.set(data, forKey: SiloStore.defaultBookKey)
         }
-        notifySync()
     }
 
     /// Whether a tapped link builds a book that disappears when it is closed.
     func setLinksDeleteWhenClosed(_ value: Bool) {
         linksDeleteWhenClosed = value
         UserDefaults.standard.set(value, forKey: SiloStore.linksDeleteKey)
-        notifySync()
     }
 
     /// The section the app opens on. It is remembered on this device only: the
@@ -1834,7 +1868,6 @@ final class SiloStore: ObservableObject {
             changed = true
         }
         if changed { persist() }
-        notifySync()
     }
 
     private static func loadFingerprintDefaults() -> FingerprintSettings {
@@ -1848,7 +1881,6 @@ final class SiloStore: ObservableObject {
     func setDefaultSearchEngine(_ engine: SearchEngine) {
         defaultSearchEngine = engine
         UserDefaults.standard.set(engine.rawValue, forKey: SiloStore.engineKey)
-        notifySync()
     }
 
     /// The proxy carrying this silo's traffic right now, which is the one
@@ -1856,43 +1888,6 @@ final class SiloStore: ObservableObject {
     func proxy(for silo: Silo) -> ProxySettings? {
         guard let id = silo.activeProxyID else { return nil }
         return proxies.first { $0.id == id }
-    }
-
-    /// Other X-Silos that have this proxy assigned. A proxy chosen for one X-Silo
-    /// and left ticked on another puts two X-Silos on one network, which a
-    /// bot check such as AWS WAF scores as one visitor (build 93). Empty when
-    /// only this X-Silo uses it.
-    func proxySharers(of proxyID: UUID, excluding siloID: UUID? = nil) -> [Silo] {
-        silos.filter {
-            !$0.isTemporary && $0.id != siloID && $0.proxyIDs.contains(proxyID)
-        }
-    }
-
-    /// One warning per proxy this X-Silo has assigned that another X-Silo also
-    /// has, naming both. Empty when no proxy is shared. A direct X-Silo is not
-    /// named here: its shared exit is caught by the same-address warning on
-    /// the check screens.
-    func sharedProxyWarnings(for silo: Silo) -> [String] {
-        var lines: [String] = []
-        for id in silo.proxyIDs {
-            let owners = proxySharers(of: id, excluding: silo.id)
-            guard !owners.isEmpty else { continue }
-            let name = proxies.first { $0.id == id }?.name ?? "A proxy"
-            let names = owners.map(\.name).joined(separator: ", ")
-            lines.append("\(name) is also assigned to \(names). Two X-Silos on one proxy leave from one network, and a site can score them as one visitor.")
-        }
-        return lines
-    }
-
-    /// The same warning for the proxy carrying this X-Silo's traffic right now,
-    /// or nil when that proxy is this X-Silo's alone (build 93).
-    func sharedActiveProxyWarning(for silo: Silo) -> String? {
-        guard let id = silo.activeProxyID else { return nil }
-        let owners = proxySharers(of: id, excluding: silo.id)
-        guard !owners.isEmpty else { return nil }
-        let name = proxies.first { $0.id == id }?.name ?? "This proxy"
-        let names = owners.map(\.name).joined(separator: ", ")
-        return "\(name) is also assigned to \(names). Two X-Silos on one proxy leave from one network, and a site can score them as one visitor."
     }
 
     /// Language the silo types in. Taken from the same persona browsing uses, so
@@ -1919,21 +1914,11 @@ final class SiloStore: ObservableObject {
     /// (builds #74, #76, #77). A changed tunnel, a saved region whose tunnel
     /// state no longer matches the phone, or a changed network path makes the
     /// saved answer describe a connection the phone no longer has, so it is
-    /// asked again at once (builds #74, #76, #77). A search the reader did not
-    /// ask for never runs while a X-Silo is on screen, and runs only once in a
-    /// launch (build 95); `required` is the page waiting for its first exit,
-    /// and `force` is a person asking. A stale region is better than delaying
-    /// the first page load.
-    func detectDirectRegion(force: Bool = false, required: Bool = false,
+    /// asked again at once (builds #74, #76, #77). Coming back to the app asks
+    /// again without the wait (`foreground`). A stale region is better than
+    /// delaying the first page load.
+    func detectDirectRegion(force: Bool = false, foreground: Bool = false,
                             completion: ((ProxyProbeError?) -> Void)? = nil) {
-        // An automatic search never starts while a X-Silo is on screen, and only
-        // the first one in a launch is made (build 95).
-        if !force, !required {
-            guard !isInsideCellu, !directExitSearched else {
-                completion?(nil)
-                return
-            }
-        }
         // The phone's own tunnel state costs nothing to read and changes when the
         // reader turns a VPN on or off, so it is refreshed on every call, before
         // the early returns below.
@@ -1947,11 +1932,11 @@ final class SiloStore: ObservableObject {
         let last = UserDefaults.standard.object(forKey: SiloStore.directRegionCheckedKey) as? Date
         let trustWindow: TimeInterval = tunnel.isActive ? 60 : 3600
         // A tunnel that came on or went away, a saved region whose tunnel state
-        // no longer matches the phone, or a network path that changed makes the
-        // last answer describe a connection the phone may no longer have, so the
-        // wait is skipped (builds #74, #76, #77).
-        if !force, !required, !tunnelChanged, !tunnelMoved, !pathChanged,
-           directRegion != nil, let last,
+        // no longer matches the phone, a network path that changed, or coming
+        // back to the app makes the last answer describe a connection the phone
+        // may no longer have, so the wait is skipped (builds #74, #76, #77).
+        if !force, !foreground, !tunnelChanged, !tunnelMoved, !pathChanged,
+           directRegion != nil, Silo.hasUsableZone(directRegion), let last,
            Date().timeIntervalSince(last) < trustWindow {
             completion?(nil)
             return
@@ -1970,8 +1955,6 @@ final class SiloStore: ObservableObject {
             completion?(nil)
             return
         }
-        // This launch's one automatic search is now used.
-        if !force, !required { directExitSearched = true }
         guard !exitProbeRunning else {
             if let completion { directProbeWaiters.append(completion) }
             return
@@ -1984,21 +1967,31 @@ final class SiloStore: ObservableObject {
                 var outcome: ProxyProbeError? = nil
                 switch result {
                 case .success(let region):
-                    self.recordDirectRegion(region, tunnel: tunnel.signature)
+                    let old = self.directRegion
+                    self.directRegion = region
+                    if let data = try? JSONEncoder().encode(region) {
+                        UserDefaults.standard.set(data, forKey: SiloStore.directRegionKey)
+                    }
+                    UserDefaults.standard.set(Date(), forKey: SiloStore.directRegionCheckedKey)
+                    // The tunnel state goes with the region, so a VPN that came
+                    // on while X-Silo was not running is noticed at the next
+                    // launch and the old region is not trusted (build #77).
+                    UserDefaults.standard.set(tunnel.signature, forKey: SiloStore.directRegionTunnelKey)
+                    // The country moved: the books on the phone's own
+                    // connection get a fresh view, so the open page is built
+                    // again with the exit's own clock (build #76).
+                    if old != region { self.refreshDirectSilos() }
                 case .failure(let error):
                     if tunnelChanged || tunnelMoved || pathChanged {
                         // The country X-Silo held was the exit of a tunnel that has
                         // gone, or of the connection a tunnel or a new network path
                         // now replaces, so it goes too instead of outliving what
-                        // answered it. While a X-Silo is on screen it goes when the
-                        // reader leaves the X-Silo (build 95).
-                        if self.directRegion != nil, self.isInsideCellu {
-                            self.pendingDirectClear = true
-                            self.pendingDirectRegion = nil
-                            self.pendingDirectTunnel = nil
-                        } else {
-                            self.clearDirectRegion()
-                        }
+                        // answered it.
+                        self.directRegion = nil
+                        UserDefaults.standard.removeObject(forKey: SiloStore.directRegionKey)
+                        UserDefaults.standard.removeObject(forKey: SiloStore.directRegionCheckedKey)
+                        UserDefaults.standard.removeObject(forKey: SiloStore.directRegionTunnelKey)
+                        self.refreshDirectSilos()
                     }
                     outcome = error
                 }
@@ -2009,79 +2002,6 @@ final class SiloStore: ObservableObject {
         }
     }
 
-    /// True while a X-Silo's browser screen is on screen.
-    var isInsideCellu: Bool { cellusOnScreen > 0 }
-
-    /// Called when a X-Silo's browser screen opens. No automatic exit-region
-    /// search runs while a X-Silo is on screen (build 95).
-    func enterCellu() {
-        cellusOnScreen += 1
-    }
-
-    /// Called when a X-Silo's browser screen closes. An exit answer saved while
-    /// it was open is applied here, so the open page was never rebuilt under
-    /// the reader (build 95).
-    func leaveCellu() {
-        cellusOnScreen = max(0, cellusOnScreen - 1)
-        guard cellusOnScreen == 0 else { return }
-        if let region = pendingDirectRegion {
-            let tunnel = pendingDirectTunnel ?? PhoneTunnel.detect().signature
-            pendingDirectRegion = nil
-            pendingDirectTunnel = nil
-            pendingDirectClear = false
-            applyDirectRegion(region, tunnelSignature: tunnel)
-        } else if pendingDirectClear {
-            pendingDirectClear = false
-            clearDirectRegion()
-        }
-    }
-
-    /// Saves a direct exit answer. When a X-Silo is already on screen and the
-    /// country moved, the answer is saved now and applied when the X-Silo closes,
-    /// so the page the reader is using is not rebuilt (build 95).
-    private func recordDirectRegion(_ region: ProxyRegion, tunnel: String) {
-        if directRegion != nil, directRegion != region, isInsideCellu {
-            pendingDirectRegion = region
-            pendingDirectTunnel = tunnel
-            pendingDirectClear = false
-            if let data = try? JSONEncoder().encode(region) {
-                UserDefaults.standard.set(data, forKey: SiloStore.directRegionKey)
-            }
-            UserDefaults.standard.set(Date(), forKey: SiloStore.directRegionCheckedKey)
-            UserDefaults.standard.set(tunnel, forKey: SiloStore.directRegionTunnelKey)
-            return
-        }
-        applyDirectRegion(region, tunnelSignature: tunnel)
-    }
-
-    /// Puts a direct exit answer into the store and rebuilds the direct books
-    /// when the country moved.
-    private func applyDirectRegion(_ region: ProxyRegion, tunnelSignature: String) {
-        let old = directRegion
-        directRegion = region
-        if let data = try? JSONEncoder().encode(region) {
-            UserDefaults.standard.set(data, forKey: SiloStore.directRegionKey)
-        }
-        UserDefaults.standard.set(Date(), forKey: SiloStore.directRegionCheckedKey)
-        // The tunnel state goes with the region, so a VPN that came on while
-        // X-Silo was not running is noticed at the next launch and the old
-        // region is not trusted (build #77).
-        UserDefaults.standard.set(tunnelSignature, forKey: SiloStore.directRegionTunnelKey)
-        // The country moved: the books on the phone's own connection get a
-        // fresh view, so the open page is built again with the exit's own
-        // clock (build #76).
-        if old != region { refreshDirectSilos() }
-    }
-
-    /// Drops the direct exit answer when the connection it described is gone.
-    private func clearDirectRegion() {
-        directRegion = nil
-        UserDefaults.standard.removeObject(forKey: SiloStore.directRegionKey)
-        UserDefaults.standard.removeObject(forKey: SiloStore.directRegionCheckedKey)
-        UserDefaults.standard.removeObject(forKey: SiloStore.directRegionTunnelKey)
-        refreshDirectSilos()
-    }
-
     /// Asks a proxy where it exits, and saves the answer. Called as a page
     /// opens through that proxy (build #74). A proxy that has never answered is
     /// asked at once; one that answered before is asked again once its answer
@@ -2090,22 +2010,17 @@ final class SiloStore: ObservableObject {
     /// the proxy list, and the books using that proxy get a fresh view, so the
     /// page is rebuilt with the exit's own clock. `completion` is called when
     /// the probe settles, so a page can wait for it before its first load.
-    func detectRegion(for proxyID: UUID, force: Bool = false, required: Bool = false,
+    func detectRegion(for proxyID: UUID, force: Bool = false,
                       completion: (() -> Void)? = nil) {
         guard let index = proxies.firstIndex(where: { $0.id == proxyID }) else {
             completion?()
             return
         }
         let proxy = proxies[index]
-        // No automatic exit search runs while a X-Silo is on screen (build 95).
-        if !force, !required, isInsideCellu {
-            completion?()
-            return
-        }
         // A proxy asked within the trust window is not asked again: the page
         // opens on the saved answer. A failing probe still records when it was
         // tried, so it is not sent on every page open.
-        if !force, !required, let last = proxy.lastProbed ?? proxy.lastChecked,
+        if !force, Silo.hasUsableZone(proxy.region), let last = proxy.lastProbed ?? proxy.lastChecked,
            Date().timeIntervalSince(last) < SiloStore.proxyTrustWindow {
             completion?()
             return
@@ -2881,7 +2796,6 @@ final class SiloStore: ObservableObject {
         SiloStore.writeQueue.async {
             SiloStore.writeBooks(silos, to: url)
         }
-        notifySync()
     }
 
     /// Writes the shelf before the app leaves the foreground, so a kill from
@@ -2943,7 +2857,6 @@ final class SiloStore: ObservableObject {
             // open, which is always after the first unlock.
             try? data.write(to: url, options: [.atomic, .completeFileProtection])
         }
-        notifySync()
     }
 
     private func loadNotes() {
@@ -2965,120 +2878,5 @@ final class SiloStore: ObservableObject {
         } else {
             SiloStore.writeQueue.async(execute: write)
         }
-        notifySync()
-    }
-
-    // MARK: - Account
-
-    /// Everything the account keeps. Where each book was left off, and which
-    /// phone this install hands out, are left out: they describe this copy of
-    /// the app rather than the account.
-    func snapshot() -> SyncSnapshot {
-        // The account carries the shelf, never this device's throwaway books and
-        // never a proxy's password: a memory-only book and a link that leaves no
-        // trace must not reach the server, and a sign-in belongs to the phone it
-        // was typed on.
-        let shared = silos.filter { !$0.isEphemeral && !$0.isTemporary }
-            .map { $0.clearedImports }
-        // The password goes here, in the one place every save and every push
-        // builds its copy from. A later push (`pushIfChanged`) takes
-        // `snapshot()` too, so stripping it anywhere else left that one
-        // carrying the password to the server.
-        let sharedProxies = proxies.filter { !SiloStore.isMullvad($0) }.map { proxy -> ProxySettings in
-            var copy = proxy
-            copy.password = nil
-            return copy
-        }
-        return SyncSnapshot(silos: shared,
-                     proxies: sharedProxies,
-                     notes: notes,
-                     fingerprintDefaults: fingerprintDefaults,
-                     defaultBook: defaultBookTemplate.clearedImports,
-                     linksDeleteWhenClosed: linksDeleteWhenClosed,
-                     defaultSearchEngine: defaultSearchEngine.rawValue)
-    }
-
-    /// Replaces this install with the account copy: the shelf, the proxies and
-    /// the notes become the ones saved on the other device.
-    func apply(_ snapshot: SyncSnapshot) {
-        let previous = silos
-        // A book the account does not carry is never put back on this shelf: a
-        // link book lives for its visit and a memory-only book is this device's
-        // alone. Those books stay where they are, unless this very snapshot
-        // holds the same one.
-        let incoming = snapshot.silos.filter { !$0.isTemporary }
-        let localOnly = previous.filter { book in
-            book.isEphemeral && !incoming.contains { $0.id == book.id }
-        }
-        silos = incoming + localOnly
-        // A pulled shelf can hold two X-Silos on one phone (build #85): the same
-        // repair a saved shelf gets at launch runs here too.
-        normalizeUserAgents()
-        // A shelf pulled from the account gets the same repair a saved one gets
-        // at launch (build #49). Without it two books could wear one identifier
-        // - one cookie jar and one process - or one variant, which is one canvas
-        // and audio pair, until the app was restarted.
-        seedVariantsForExistingSilos()
-        _ = separateStores()
-        _ = repairWornIdentities()
-
-        // A proxy's password is the one part of it that stays on the phone that
-        // typed it: an incoming copy never carries one, and an address already
-        // known here keeps the password it has. A proxy only in the account is
-        // saved with no password, so a pull cannot import one either.
-        var knownPasswords: [UUID: String] = [:]
-        for proxy in proxies {
-            if let password = proxy.password { knownPasswords[proxy.id] = password }
-        }
-        proxies = snapshot.proxies.map { saved in
-            var proxy = saved
-            proxy.password = knownPasswords[proxy.id]
-            return proxy
-        }
-        // The built-in Mullvad relays are gone (build 83): a snapshot saved on
-        // an earlier build must not bring them back.
-        removeMullvadProxies()
-
-        notes = snapshot.notes
-        fingerprintDefaults = snapshot.fingerprintDefaults
-        if let data = try? JSONEncoder().encode(snapshot.fingerprintDefaults) {
-            UserDefaults.standard.set(data, forKey: SiloStore.fingerprintKey)
-        }
-        let engine = SearchEngine(rawValue: snapshot.defaultSearchEngine) ?? .google
-        defaultSearchEngine = engine
-        UserDefaults.standard.set(engine.rawValue, forKey: SiloStore.engineKey)
-        // The account can hold an empty shelf, and an empty shelf is a shelf:
-        // no X-Silo is made to fill it.
-        if let book = snapshot.defaultBook {
-            setDefaultBook(book)
-        }
-        if let deletes = snapshot.linksDeleteWhenClosed {
-            setLinksDeleteWhenClosed(deletes)
-        }
-        usedUserAgentIndices.formUnion(silos.map(\.userAgentIndex))
-        persistUsedUserAgents()
-        persist()
-        persistProxies()
-        persistNotes()
-        // A book this device had and the account no longer does is gone for
-        // good: its store and the page it was left on go with it. Left behind,
-        // its cookies and logins would sit on disk with no book to clear them.
-        // The store is looked up by identifier, so a book that kept its
-        // identifier under a new one from the account is not deleted.
-        let kept = Set(silos.map(\.id))
-        let storesInUse = Set(silos.map(\.storageID))
-        for book in previous
-        where !kept.contains(book.id) && !storesInUse.contains(book.storageID) {
-            forgetPage(for: book)
-            discardStore(of: book)
-        }
-    }
-
-    /// Tells the account that something it keeps has changed. Nothing is sent
-    /// until the shelf settles, and a signed-out install never talks to a
-    /// server at all.
-    private func notifySync() {
-        guard syncReady else { return }
-        sync.schedulePush()
     }
 }

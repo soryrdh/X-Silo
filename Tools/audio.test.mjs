@@ -9,15 +9,14 @@
 // `tool` helper the header installs.
 //
 // What it proves, in the order it prints:
-//   1. every variant has its own seed, and every gain stays inside the tiny
-//      spread a real phone shows (build 92: ±100 millionths; the ±30% of build
-//      #58 was a spread no real device produces);
+//   1. every variant has its own seed and its own gain, with a real gap between
+//      neighbours, not just a different last digit;
 //   2. the same variant renders the same sum twice (a page must not see the
 //      value move between two reads);
 //   3. `oncomplete`, `addEventListener("complete")` and the promise all hand out
 //      the same shaped buffer;
-//   4. all 988 variants sum to a different value, and their samples differ, so
-//      no two Cellsus share an audio fingerprint.
+//   4. all 188 identities sum to a different value, and their samples differ, so
+//      no two X-Silos share an audio fingerprint.
 //
 //   node Tools/audio.test.mjs [path-to-Fingerprint.swift]
 
@@ -32,12 +31,17 @@ const lines = source.split('\n');
 // The pool, mirrored from UserAgentPool.swift. The constants are asserted
 // against the Swift below, so a change there fails this test rather than
 // silently leaving it checking a formula the app no longer uses.
-const slots = 26;
-const entries = 38;
-const total = slots * entries;
-const seedOf = (id) => 4_000_000 + ((id * 21_241) % 4_000_000);
-const gainOf = (id) => -100 + ((id * 11) % 201);
-const driftOf = (id) => 6 + ((id * 17) % 40);
+// Build #130: 47 rows, one per real iOS release for these three phones, each
+// with a distinct Safari string and four identities (slots 0 to 3), 188 in all.
+const canonical = [];
+for (let position = 0; position <= 46; position += 1) { canonical.push(position); }
+const slots = 4;
+const total = canonical.length * slots;
+const ids = [];
+for (const p of canonical) { for (let s = 0; s < slots; s += 1) { ids.push(2_000 + p * slots + s); } }
+const seedOf = (id) => 4_000_000 + ((id * 18_913) % 4_000_000);
+const gainOf = (id) => -100 + ((id * 7) % 201);
+const driftOf = (id) => 5 + ((id * 13) % 40);
 
 const failures = [];
 const fail = (message) => { failures.push(message); console.error('FAIL ' + message); };
@@ -46,11 +50,13 @@ const ok = (message) => console.log('ok   ' + message);
 // --- the Swift still carries the formulas this test mirrors ------------------
 const pool = fs.readFileSync('X-Silo/Models/UserAgentPool.swift', 'utf8');
 const expects = [
-  ['seed walk', /\(id \* 21_241\) % 4_000_000/],
-  ['gain range', /-100 \+ \(id \* 11\) % 201/],
-  ['gain tiny', /private static func audioGain\(forVariantID id: Int\) -> Int \{\s*-100 \+ \(id \* 11\) % 201/],
-  ['drift steps', /\(id \* 17\) % 40/],
-  ['variants per entry', /variantsPerEntry = 26/]
+  ['seed walk', /\(id \* 18_913\) % 4_000_000/],
+  ['gain spread', /-100 \+ \(id \* 7\) % 201/],
+  ['gain range', /-100 \+/],
+  ['drift steps', /\(id \* 13\) % 40/],
+  ['variants per entry', /variantsPerEntry = 4/],
+  ['identity base', /identityBase = 2_000/],
+  ['unique Safari rows', /static var assignablePositions: \[Int\]/]
 ];
 for (const [name, pattern] of expects) {
   if (!pattern.test(pool)) { fail('UserAgentPool.swift no longer matches the ' + name + ' this test checks'); }
@@ -215,7 +221,7 @@ async function viaHandler(world, kind) {
 // --- 1. the pool itself -----------------------------------------------------
 const seeds = new Set();
 const gains = [];
-for (let id = 0; id < total; id += 1) {
+for (const id of ids) {
   seeds.add(seedOf(id));
   gains.push(gainOf(id));
 }
@@ -223,18 +229,37 @@ if (seeds.size !== total) { fail('two variants share an audio seed (' + seeds.si
 else { ok(total + ' variants, ' + total + ' distinct audio seeds'); }
 
 const sorted = [...gains].sort((a, b) => a - b);
-const loudest = Math.max(...gains.map(Math.abs));
-if (loudest > 100) { fail('an audio gain is ' + loudest + ' millionths, past the hundredth of a percent a phone shows'); }
-else { ok('all ' + total + ' audio gains stay within ±' + loudest + ' millionths (a hundredth of a percent)'); }
+if (new Set(gains).size !== total) { fail('two variants share an audio gain'); }
+else { ok(total + ' variants, ' + total + ' distinct audio gains'); }
+let smallest = Infinity;
+for (let i = 1; i < sorted.length; i += 1) { smallest = Math.min(smallest, sorted[i] - sorted[i - 1]); }
+// Build #123 holds the gain to a real phone's range: -100 to +97 millionths
+// (a hundredth of a percent either way), so neighbours are a few millionths
+// apart instead of hundreds.
+if (smallest < 1) { fail('neighbouring gains are only ' + smallest + ' millionths apart'); }
+else { ok('the closest two gains are ' + smallest + ' millionths apart'); }
+
+// Realism (build #127): a real phone's audio render differs only by its own
+// float rounding and a tiny compressor gain. Gain stays inside +/-100
+// millionths (0.01%) and drift inside 5 to 44 millionths, for every variant.
+const drifts = ids.map(driftOf);
+if (Math.min(...gains) < -100 || Math.max(...gains) > 100) {
+  fail('audio gain leaves the real phone range: -100 to +100 millionths');
+} else if (Math.min(...drifts) < 5 || Math.max(...drifts) > 44) {
+  fail('audio drift leaves the real phone range: 5 to 44 millionths');
+} else {
+  ok('audio noise stays in a real phone range: gain ' + Math.min(...gains) + ' to +' + Math.max(...gains) +
+    ' millionths, drift ' + Math.min(...drifts) + ' to ' + Math.max(...drifts) + ' millionths');
+}
 
 // --- 2 and 3. one variant, three ways of waiting ----------------------------
-const first = await viaPromise(install(0));
-const again = await viaPromise(install(0));
+const first = await viaPromise(install(ids[0]));
+const again = await viaPromise(install(ids[0]));
 if (first !== again) { fail('the same variant rendered two different sums: ' + first + ' and ' + again); }
 else { ok('the same variant renders the same sum twice (' + first.toFixed(6) + ')'); }
 
-const byEvent = await viaHandler(install(0), 'event');
-const byOncomplete = await viaHandler(install(0), 'oncomplete');
+const byEvent = await viaHandler(install(ids[0]), 'event');
+const byOncomplete = await viaHandler(install(ids[0]), 'oncomplete');
 if (Math.abs(byEvent - first) > 1e-9) { fail('the complete event hands out an unshaped buffer'); }
 else if (Math.abs(byOncomplete - first) > 1e-9) { fail('oncomplete hands out an unshaped buffer'); }
 else { ok('oncomplete, the complete event and the promise agree'); }
@@ -243,7 +268,7 @@ else { ok('oncomplete, the complete event and the promise agree'); }
 const sums = new Map();
 const samples = new Map();
 let nearest = Infinity;
-for (let id = 0; id < total; id += 1) {
+for (const id of ids) {
   const world = install(id);
   const context = new world.OfflineAudioContext(1, RENDER_LENGTH, 44100);
   const buffer = await context.startRendering();
@@ -260,6 +285,8 @@ const sortedSums = [...values].sort((a, b) => a - b);
 for (let i = 1; i < sortedSums.length; i += 1) {
   nearest = Math.min(nearest, sortedSums[i] - sortedSums[i - 1]);
 }
+// Build #123 holds the gain to a real phone's hundredth of a percent, so two
+// sums can be very close; what matters is that no two are identical.
 if (!(nearest > 0)) { fail('the closest two audio sums are identical'); }
 else { ok('the closest two sums are ' + nearest.toExponential(3) + ' apart, on a sum of ' + first.toFixed(3)); }
 

@@ -48,8 +48,9 @@ enum VisitorLedger {
         var sameAudio: Entry?
         var sameVariant: Entry?
         var sameDevice: Entry?
-        /// Another X-Silo reports the same browser string (build #84).
-        var sameUserAgent: Entry?
+        // Build #130: four identities share one Safari string, so another
+        // X-Silo with the same browser string is expected, not a repeat.
+        // The identity, canvas, audio and device ID still tell X-Silos apart.
 
         /// True when nothing is shared: a new visitor on a new address. A
         /// shared network block is not here on purpose (build #79): a new
@@ -57,7 +58,7 @@ enum VisitorLedger {
         var isClean: Bool {
             repeatVisitor == nil && retiredVisitor == nil && sameExit == nil
                 && sameCanvas == nil && sameAudio == nil && sameVariant == nil
-                && sameDevice == nil && sameUserAgent == nil
+                && sameDevice == nil
         }
 
         /// The first detail a page reads that another X-Silo also wears, with the
@@ -67,7 +68,6 @@ enum VisitorLedger {
             if let entry = sameCanvas { return ("canvas", entry) }
             if let entry = sameAudio { return ("audio", entry) }
             if let entry = sameDevice { return ("device ID", entry) }
-            if let entry = sameUserAgent { return ("user agent", entry) }
             return nil
         }
     }
@@ -115,7 +115,7 @@ enum VisitorLedger {
         return rows
     }
 
-    private static func save(_ rows: [Entry]) {
+    static func save(_ rows: [Entry]) {
         guard let data = try? JSONEncoder().encode(rows) else { return }
         UserDefaults.standard.set(data, forKey: key)
     }
@@ -140,6 +140,8 @@ enum VisitorLedger {
         let others = rows.filter { !$0.isRetired && $0.siloID != silo.id.uuidString }
         let canvas = report.signal("Canvas")
         let audio = report.signal("Audio")
+        // Kept for the record row only: with four identities per Safari string
+        // (build #130) another X-Silo with the same string is not a repeat.
         let agent = report.signal("User agent")
         let device = silo.deviceIdentifier
         let address = ExitNetwork.normalized(exit?.ip)
@@ -161,15 +163,7 @@ enum VisitorLedger {
             sameCanvas: canvas.flatMap { value in others.first { $0.canvas == value } },
             sameAudio: audio.flatMap { value in others.first { $0.audio == value } },
             sameVariant: others.first { $0.variantID == silo.variantID },
-            sameDevice: others.first { $0.deviceID == device },
-            // The browser string a page read, against the one another X-Silo
-            // reported (build #84).
-            // A retired X-Silo's old phone counts too (build #85): another
-            // X-Silo that later wears that browser string is still the same one.
-            sameUserAgent: agent.flatMap { value in
-                others.first { $0.phone == value }
-                    ?? rows.first { $0.isRetired && $0.siloID != silo.id.uuidString && $0.phone == value }
-            }
+            sameDevice: others.first { $0.deviceID == device }
         )
         var saved = rows
         saved.append(Entry(siloID: silo.id.uuidString,
@@ -184,6 +178,11 @@ enum VisitorLedger {
                            deviceID: device,
                            phone: agent ?? silo.userAgent))
         save(saved)
+        // The same readings go into the permanent identity record (build #123):
+        // the visitor ID, canvas hash and audio hash stay with the values that
+        // made that X-Silo, so no newer X-Silo can repeat them.
+        CelluLedger.attachReading(siloID: silo.id, visitorID: report.visitorId,
+                                  canvas: canvas, audio: audio)
         return matches
     }
 
@@ -202,6 +201,31 @@ enum VisitorLedger {
     /// Marks every ID this X-Silo wore as retired, for the day it is given a new
     /// identity. Nothing is deleted: the point of the record is that an ID
     /// handed out once can never pass as new again.
+    /// Maps rows written by the old 26-slot variant scheme onto the trimmed
+    /// one, once, so an identity a check saw in build 122 still blocks the same
+    /// variant (build #123).
+    static func migrateLegacyVariantIDs(_ transform: (Int) -> Int) {
+        var rows = load()
+        var changed = false
+        for index in rows.indices {
+            guard let old = rows[index].variantID else { continue }
+            let next = transform(old)
+            if next != old {
+                rows[index].variantID = next
+                changed = true
+            }
+        }
+        if changed { save(rows) }
+    }
+
+    /// True when any row other than `excluding` already holds this visitor ID.
+    static func holds(visitorID: String, excluding siloID: UUID?) -> Bool {
+        let key = siloID?.uuidString
+        return load().contains { row in
+            row.visitorID == visitorID && row.siloID != key
+        }
+    }
+
     static func retire(_ siloID: UUID) {
         var rows = load()
         var changed = false
@@ -246,6 +270,11 @@ struct ClockExitComparison: Equatable {
         }
         if let city = exit.city,
            let zone = RegionMap.timeZone(forCity: city, countryCode: exit.countryCode),
+           !zones.contains(zone) {
+            zones.append(zone)
+        }
+        if let region = exit.regionName,
+           let zone = RegionMap.timeZone(forCity: region, countryCode: exit.countryCode),
            !zones.contains(zone) {
             zones.append(zone)
         }

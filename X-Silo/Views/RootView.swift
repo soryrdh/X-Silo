@@ -5,32 +5,25 @@ import SwiftUI
 /// other. Work that has to happen at launch lives here rather than in the shelf,
 /// because the shelf is not always the screen the app starts on.
 ///
-/// A X-Silo belongs to an account, so neither section is reachable without one:
-/// until a session exists the sign-in page stands in front of both, and it
-/// comes back the moment the account signs out or is refused.
+/// X-Silo needs no account: both sections open at once, with no sign-in page
+/// in front of them.
 struct RootView: View {
     @EnvironmentObject private var store: SiloStore
-    @ObservedObject var sync: SyncEngine
     @State private var section: HomeSection
     /// A link handed to Silo by another app, waiting for the shelf to read it.
     @State private var incoming: String?
 
-    init(initial: HomeSection, sync: SyncEngine) {
-        self.sync = sync
+    init(initial: HomeSection) {
         _section = State(initialValue: initial)
     }
 
     var body: some View {
         Group {
-            if sync.isSignedIn {
-                switch section {
-                case .books:
-                    SiloListView(section: $section, incoming: $incoming)
-                case .notes:
-                    NotesView(section: $section)
-                }
-            } else {
-                LoginView(sync: sync, required: true)
+            switch section {
+            case .books:
+                SiloListView(section: $section, incoming: $incoming)
+            case .notes:
+                NotesView(section: $section)
             }
         }
         .onOpenURL { url in
@@ -43,7 +36,6 @@ struct RootView: View {
         // must not be waiting on any of it, whichever section comes first.
         .onAppear {
             store.startPostLaunchWork()
-            sync.start()
         }
     }
 }

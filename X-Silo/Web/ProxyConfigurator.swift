@@ -89,7 +89,7 @@ struct ProxyProbeError: Error {
 enum ProxyProbe {
     /// The account server this build is set to. It answers `/v1/ip` with the
     /// caller's own address and country, in the shape the probe parses.
-    static var ownServer: String { SyncEngine.suggestedServer }
+    static var ownServer: String { "https://silo-api.iadvocay.workers.dev" }
 
     private static var sessions: [UUID: ProxyProbeSession] = [:]
 
@@ -261,12 +261,24 @@ final class ProxyProbeSession: NSObject, WKNavigationDelegate {
         }
 
         // This account's own server names the town the address sits in as
-        // "city". The X-Silo's clock follows it (build #62).
+        // "city" and its state as "region". The X-Silo's clock follows the
+        // probe's own IANA zone first, then these names (builds #62, #123).
         var town = (object["city"] as? String)?.trimmingCharacters(in: .whitespaces)
         if town?.isEmpty == true { town = nil }
+        var subdivision = (object["region"] as? String)?.trimmingCharacters(in: .whitespaces)
+        if subdivision?.isEmpty == true { subdivision = nil }
+        // Only an IANA zone the system knows is kept: "UTC" or "GMT" is the
+        // value being removed, not the clock of an IP location.
+        if let candidate = zone {
+            let lowered = candidate.lowercased()
+            if lowered == "utc" || lowered == "gmt" || lowered == "etc/utc" || lowered == "etc/gmt"
+                || TimeZone(identifier: candidate) == nil {
+                zone = nil
+            }
+        }
 
         return ProxyRegion(countryCode: code.uppercased(), countryName: name,
-                           timeZoneIdentifier: zone, city: town,
+                           timeZoneIdentifier: zone, city: town, regionName: subdivision,
                            ip: address, asn: asn)
     }
 }

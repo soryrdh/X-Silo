@@ -12,7 +12,7 @@ struct SiloApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView(initial: store.homeSection, sync: store.sync)
+            RootView(initial: store.homeSection)
                 .environmentObject(store)
                 .preferredColorScheme(.dark)
                 .onChange(of: scenePhase) { _, phase in
@@ -30,14 +30,15 @@ struct SiloApp: App {
                         // before the next app can paste it.
                         clipboardCount = ClipboardGuard.clearIfChanged(since: clipboardCount)
                     }
-                    // Coming back to the app is the moment to catch up with the
-                    // account: another device may have changed the shelf.
+                    // Coming back to the app is the moment the phone's VPN may
+                    // have been moved to another country, so where this
+                    // connection exits is looked at again.
                     if phase == .active {
                         clipboardCount = UIPasteboard.general.changeCount
-                        store.sync.start()
-                        // The exit region is searched once in a launch, and never
-                        // while a X-Silo is on screen (build 95).
-                        store.detectDirectRegion()
+                        // Coming back is the moment the VPN may have moved to
+                        // another country, so the direct exit is asked again
+                        // without waiting for the trust window (build #77).
+                        store.detectDirectRegion(foreground: true)
                     }
                 }
         }

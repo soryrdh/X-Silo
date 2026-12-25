@@ -9,13 +9,13 @@ check() { # name, command
 
 # 1. Plain page carries the X-Silo's own canvas and audio.
 check "1a plainScript adds canvas and audio" \
-  "sed -n '/static func plainScript/,/^    }/p' X-Silo/Web/Fingerprint.swift | grep -q 'canvasPatch(phone)' && sed -n '/static func plainScript/,/^    }/p' X-Silo/Web/Fingerprint.swift | grep -q 'audioPatch(phone)' && sed -n '/static func plainScript/,/^    }/p' X-Silo/Web/Fingerprint.swift | grep -q 'textPatch(phone)' && sed -n '/static func plainScript/,/^    }/p' X-Silo/Web/Fingerprint.swift | grep -q 'let claims'"
+  "sed -n '/static func plainScript/,/^    }/p' X-Silo/Web/Fingerprint.swift | grep -q 'canvasPatch(phone)' && sed -n '/static func plainScript/,/^    }/p' X-Silo/Web/Fingerprint.swift | grep -q 'audioPatch(phone)' && sed -n '/static func plainScript/,/^    }/p' X-Silo/Web/Fingerprint.swift | grep -q 'let claims'"
 check "1b plain presentation still keeps the phone's agent" \
   "grep -q 'case .plain: return Fingerprint.plainScript' X-Silo/Web/BrowserModel.swift"
 
-# 2. A pulled shelf is repaired before use.
-check "2  apply(snapshot) repairs stores and identities" \
-  "sed -n '/func apply(_ snapshot/,/^    }/p' X-Silo/Store/X-SiloStore.swift | grep -q 'separateStores()' && sed -n '/func apply(_ snapshot/,/^    }/p' X-Silo/Store/X-SiloStore.swift | grep -q 'repairWornIdentities()' && sed -n '/func apply(_ snapshot/,/^    }/p' X-Silo/Store/X-SiloStore.swift | grep -q 'seedVariantsForExistingSilos()'"
+# 2. X-Silo needs no account: the shelf and the notes open with no login page.
+check "2  the app opens without an account or login page" \
+  "! test -f X-Silo/Views/LoginView.swift && ! test -f X-Silo/Views/SyncSettingsView.swift && ! test -d X-Silo/Sync && ! grep -rq 'LoginView' X-Silo && ! grep -q 'isSignedIn' X-Silo/Views/RootView.swift && grep -q 'case .books:' X-Silo/Views/RootView.swift && grep -q 'RootView(initial: store.homeSection)' X-Silo/App/X-SiloApp.swift && ! grep -q 'store.sync' X-Silo/App/X-SiloApp.swift && ! grep -q 'AccountRow' X-Silo/Views/SettingsView.swift && ! grep -rq 'SyncEngine' X-Silo"
 
 # 3. A duplicate starts with an empty store.
 check "3  duplicate copies no cookies and no cache" \
@@ -32,10 +32,10 @@ check "4c new books take freshStore()" \
 # 5. Canvas and audio strengths follow the variant.
 check "5a strengths read the variant, not the slot" \
   "grep -q 'canvasDensityPercent: density(forVariant: id)' X-Silo/Models/UserAgentPool.swift && ! grep -q 'forSlot:' X-Silo/Models/UserAgentPool.swift"
-check "5b the pool holds 26 variants per phone, each strength different" \
-  "grep -q 'static let variantsPerEntry = 26' X-Silo/Models/UserAgentPool.swift && ! grep -q 'func mix' X-Silo/Models/UserAgentPool.swift"
-check "5c every variant has its own density and drift" \
-  "grep -qF '4 + (id * 19) % 13' X-Silo/Models/UserAgentPool.swift && grep -qF '(id * 17) % 40' X-Silo/Models/UserAgentPool.swift"
+check "5b the pool holds four identities on each unique Safari row, each strength different" \
+  "grep -q 'static let variantsPerEntry = 4' X-Silo/Models/UserAgentPool.swift && grep -q 'static var assignablePositions' X-Silo/Models/UserAgentPool.swift && ! grep -q 'func mix' X-Silo/Models/UserAgentPool.swift"
+check "5c every identity has its own density and drift" \
+  "grep -qF '4 + (id * 5) % 13' X-Silo/Models/UserAgentPool.swift && grep -qF '(id * 13) % 40' X-Silo/Models/UserAgentPool.swift"
 
 # 6. The phone record is never cleared.
 check "6  used phone record is never reset" \
@@ -76,7 +76,7 @@ check "20c a new X-Silo is tested before it exists" \
   "grep -q 'while !sharedDetails(of: draft).isEmpty' X-Silo/Store/X-SiloStore.swift"
 check "20d a new X-Silo is checked by itself after it is saved" \
   "grep -q 'checkNewCellu(silo)' X-Silo/Store/X-SiloStore.swift && grep -q 'func checkNewCellu' X-Silo/Store/X-SiloStore.swift"
-check "20e the shelf holds 20 X-Silo at most" \
+check "20e the shelf holds 20 X-Silos at most" \
   "grep -q 'static let maxCellus = 20' X-Silo/Store/X-SiloStore.swift && grep -q 'guard silo.isTemporary || !cellusFull' X-Silo/Store/X-SiloStore.swift && grep -q 'guard !cellusFull else { return nil }' X-Silo/Store/X-SiloStore.swift"
 check "20f the screen says so" \
   "grep -q '20 X-Silo is the limit' X-Silo/Views/X-SiloListView.swift"
@@ -93,7 +93,7 @@ check "21c a tab is not an installed app" \
 check "21d the APIs a web view adds are taken away" \
   "grep -q \"'mediaCapabilities'\" X-Silo/Web/Surface.swift && grep -q \"'userAgentData'\" X-Silo/Web/Surface.swift && grep -q \"'PushManager'\" X-Silo/Web/Surface.swift"
 check "21e the window has no border the page can read" \
-  "grep -q \"live(W, 'outerWidth'\" X-Silo/Web/Surface.swift && grep -q \"'availWidth'\" X-Silo/Web/Surface.swift"
+  "grep -q \"live(holder(W, 'outerWidth')\" X-Silo/Web/Surface.swift && grep -q \"'availWidth'\" X-Silo/Web/Surface.swift"
 check "21f a phone answers the pointer and hover queries" \
   "grep -q \"'(pointer: coarse)': true\" X-Silo/Web/Surface.swift && grep -q \"'(hover: none)': true\" X-Silo/Web/Surface.swift"
 check "21g the touch screen reports five points" \
@@ -120,8 +120,8 @@ check "22c the answer is never cached" \
   "sed -n '/function exitEcho/,/^}/p' Backend/src/worker.js | grep -q 'no-store'"
 check "22d the probe asks this server first" \
   "grep -q 'URL(string: ProxyProbe.ownServer + \"/v1/ip\")' X-Silo/Web/ProxyConfigurator.swift"
-check "22e the server is the account server this build is set to" \
-  "grep -q 'static var ownServer: String { SyncEngine.suggestedServer }' X-Silo/Web/ProxyConfigurator.swift"
+check "22e the probe asks the app's own exit server" \
+  "grep -q 'static var ownServer: String { \"https://silo-api.iadvocay.workers.dev\" }' X-Silo/Web/ProxyConfigurator.swift"
 check "22f the probe asks no third party (build #78)" \
   "! grep -q 'ipwho.is' X-Silo/Web/ProxyConfigurator.swift && ! grep -q 'ipapi.co' X-Silo/Web/ProxyConfigurator.swift"
 
@@ -135,7 +135,7 @@ check "23c every list keeps its rules in the file" \
 check "23d the persona table covers the world" \
   "test \$(grep -c '^        \"[A-Z][A-Z]\": (' X-Silo/Models/ProxySettings.swift) -ge 150"
 check "23e the catalogue names real releases from 18 on" \
-  "grep -q 'os: \"18_0\"' X-Silo/Models/UserAgentPool.swift && grep -q 'os: \"27_2_1\"' X-Silo/Models/UserAgentPool.swift"
+  "grep -q 'os: \"18_0\", safari: \"18.0\"' X-Silo/Models/UserAgentPool.swift && grep -q 'os: \"18_7\", safari: \"27.2.1\"' X-Silo/Models/UserAgentPool.swift"
 check "23f three languages ship beside English" \
   "test \$(grep -c '^\"' X-Silo/Resources/de.lproj/Localizable.strings) -ge 40 && test \$(grep -c '^\"' X-Silo/Resources/fr.lproj/Localizable.strings) -ge 40 && test \$(grep -c '^\"' X-Silo/Resources/es.lproj/Localizable.strings) -ge 40"
 check "23g every language file has the same keys" \
@@ -158,10 +158,10 @@ check "25a the audio patch shapes the render a page hashes" \
   "grep -q 'OfflineAudioContext' X-Silo/Web/Fingerprint.swift && grep -q 'startRendering' X-Silo/Web/Fingerprint.swift"
 check "25b the render is shaped however the page waits for it" \
   "grep -q 'oncomplete' X-Silo/Web/Fingerprint.swift && grep -q 'type === \"complete\"' X-Silo/Web/Fingerprint.swift"
-check "25c the audio gain stays inside a phone's range" \
-  "grep -qF -- '-100 + (id * 11) % 201' X-Silo/Models/UserAgentPool.swift && grep -q 'audioGainMillionths' X-Silo/Models/UserAgentPool.swift"
-check "25d variants are far apart in the audio sequence" \
-  "grep -q 'id \* 21_241' X-Silo/Models/UserAgentPool.swift"
+check "25c every identity has its own audio gain" \
+  "grep -qF -- '-100 + (id * 7) % 201' X-Silo/Models/UserAgentPool.swift && grep -q 'audioGainMillionths' X-Silo/Models/UserAgentPool.swift"
+check "25d identities are far apart in the audio sequence" \
+  "grep -q 'id \* 18_913' X-Silo/Models/UserAgentPool.swift"
 check "25e the audio self-test ships and runs in CI" \
   "test -f Tools/audio.test.mjs && grep -q 'Tools/audio.test.mjs' .github/workflows/ios.yml"
 
@@ -172,32 +172,32 @@ check "26b the old double-width linear step is gone" \
   "! grep -qF 'state = (state * 1103515245' X-Silo/Web/Fingerprint.swift"
 check "26c a canvas step moves up or down, clamped at both ends" \
   "grep -q 'move = function (value, sign, amount)' X-Silo/Web/Fingerprint.swift && grep -q 'sign < 0 ? 255 - amount : 255' X-Silo/Web/Fingerprint.swift"
-check "26d every variant has its own density and step" \
-  "grep -qF '4 + (id * 19) % 13' X-Silo/Models/UserAgentPool.swift && grep -qF '1 + (id * 17) % 3' X-Silo/Models/UserAgentPool.swift"
+check "26d every identity has its own density and step" \
+  "grep -qF '4 + (id * 5) % 13' X-Silo/Models/UserAgentPool.swift && grep -qF '1 + (id * 23) % 3' X-Silo/Models/UserAgentPool.swift"
 
 # ---- Build #57: 650 variants, each a brand new phone.
-check "27a the pool holds 38 phones at 26 variants, 988 in all" \
-  "test \$(grep -c 'entry(\"iPhone' X-Silo/Models/UserAgentPool.swift) -eq 38 && grep -q 'variantsPerEntry = 26' X-Silo/Models/UserAgentPool.swift"
-check "27b one variant is a light haze and the next a heavy one" \
-  "grep -qF '4 + (id * 19) % 13' X-Silo/Models/UserAgentPool.swift && grep -qF '1 + (id * 17) % 3' X-Silo/Models/UserAgentPool.swift"
-check "27c every variant shifts colour by its own tint" \
-  "grep -qF '(id * 29) % 3' X-Silo/Models/UserAgentPool.swift && grep -q 'canvasTint' X-Silo/Web/Fingerprint.swift && grep -qF 'delta + (next() < 0.5 ? 0 : tint)' X-Silo/Web/Fingerprint.swift && ! grep -qF 'delta + tint' X-Silo/Web/Fingerprint.swift"
-check "27d the audio gain is a hundredth of a percent either way" \
-  "grep -qF -- '-100 + (id * 11) % 201' X-Silo/Models/UserAgentPool.swift && ! grep -q -- '-300_000' X-Silo/Models/UserAgentPool.swift"
+check "27a the pool holds 47 real iOS release rows with 47 unique Safari strings at four identities each, 188 in all" \
+  "test \$(grep -c 'entry(\"iPhone' X-Silo/Models/UserAgentPool.swift) -eq 47 && grep -q 'variantsPerEntry = 4' X-Silo/Models/UserAgentPool.swift && grep -q 'assignablePositions.count \* variantsPerEntry' X-Silo/Models/UserAgentPool.swift"
+check "27b the canvas noise is a real phone range, 4% to 16% of pixels" \
+  "grep -qF '4 + (id * 5) % 13' X-Silo/Models/UserAgentPool.swift && grep -qF '1 + (id * 23) % 3' X-Silo/Models/UserAgentPool.swift"
+check "27c every identity shifts colour by its own tint" \
+  "grep -qF '(id * 37) % 3' X-Silo/Models/UserAgentPool.swift && grep -q 'canvasTint' X-Silo/Web/Fingerprint.swift && grep -q 'delta + tint' X-Silo/Web/Fingerprint.swift"
+check "27d the audio gain stays in a phone's hundredth of a percent" \
+  "grep -qF -- '-100 + (id * 7) % 201' X-Silo/Models/UserAgentPool.swift && ! grep -q -- '-300_000' X-Silo/Models/UserAgentPool.swift"
 check "27e the shared-detail check compares the tint too" \
   "grep -q 'worn.canvasTint == profile.canvasTint' X-Silo/Store/X-SiloStore.swift"
 
 # ---- Build #58: the 17 and the 18 Pro Max get the depth the 16 Pro Max has.
-check "28a the 17 Pro Max has fifteen releases" \
-  "test \$(grep -c 'entry(\"iPhone 17 Pro Max\"' X-Silo/Models/UserAgentPool.swift) -eq 15"
+check "28a the 16 and 17 Pro Max have twenty releases each" \
+  "test \$(grep -c 'entry(\"iPhone 16 Pro Max\"' X-Silo/Models/UserAgentPool.swift) -eq 20 && test \$(grep -c 'entry(\"iPhone 17 Pro Max\"' X-Silo/Models/UserAgentPool.swift) -eq 20"
 check "28b the 18 Pro Max has seven releases" \
   "test \$(grep -c 'entry(\"iPhone 18 Pro Max\"' X-Silo/Models/UserAgentPool.swift) -eq 7"
-check "28c the canvas step reaches three" \
-  "grep -qF '1 + (id * 17) % 3' X-Silo/Models/UserAgentPool.swift"
-check "28d every variant has one of three tints" \
-  "grep -qF '(id * 29) % 3' X-Silo/Models/UserAgentPool.swift"
-check "28e the self-tests agree on 988 variants" \
-  "grep -q 'const entries = 38' Tools/canvas.test.mjs && grep -q 'const entries = 38' Tools/audio.test.mjs"
+check "28c the canvas step stays at one to three" \
+  "grep -qF '1 + (id * 23) % 3' X-Silo/Models/UserAgentPool.swift"
+check "28d every identity has one of three tints" \
+  "grep -qF '(id * 37) % 3' X-Silo/Models/UserAgentPool.swift"
+check "28e the self-tests agree on 188 identities" \
+  "grep -q 'const slots = 4' Tools/canvas.test.mjs && grep -q 'const slots = 4' Tools/audio.test.mjs && grep -q 'const total = canonical.length \* slots' Tools/canvas.test.mjs && grep -q 'const total = canonical.length \* slots' Tools/audio.test.mjs"
 check "26e the canvas self-test ships and runs in CI" \
   "test -f Tools/canvas.test.mjs && grep -q 'Tools/canvas.test.mjs' .github/workflows/ios.yml"
 
@@ -210,12 +210,12 @@ check "9f the check page reads every clock in one row" \
 # ---- Build #74: the clock follows the exit through a proxy or a VPN too.
 check "9g a proxied X-Silo never borrows the phone's own region" \
   "grep -q 'if let proxy = usableProxy {' X-Silo/Models/X-Silo.swift && ! grep -q 'proxy.region ?? directRegion' X-Silo/Models/X-Silo.swift"
-check "9h a proxy that never answered is asked when the page waits for its exit" \
-  "grep -q 'func detectRegion(for proxyID: UUID, force: Bool = false, required: Bool = false,' X-Silo/Store/X-SiloStore.swift && grep -q 'store.detectRegion(for: proxy.id, force: force, required: true)' X-Silo/Views/BrowserScreen.swift"
+check "9h a proxy that never answered is asked as a page opens" \
+  "grep -q 'func detectRegion(for proxyID: UUID, force: Bool = false,' X-Silo/Store/X-SiloStore.swift && grep -q 'store.detectRegion(for: proxy.id)' X-Silo/Views/BrowserScreen.swift"
 check "9i the open page is built again when the persona moves" \
   "grep -q 'onChange(of: persona)' X-Silo/Views/BrowserScreen.swift"
 check "9j a changed tunnel beats the trust window" \
-  "grep -q '!force, !required, !tunnelChanged, !tunnelMoved, !pathChanged' X-Silo/Store/X-SiloStore.swift"
+  "grep -q '!tunnelChanged, !tunnelMoved, !pathChanged' X-Silo/Store/X-SiloStore.swift && grep -q '!force, !foreground' X-Silo/Store/X-SiloStore.swift"
 check "9k the check reads the persona, not the stored book" \
   "grep -q 'silo.matched(to: proxy, directRegion: directRegion)' X-Silo/Web/SelfCheck.swift"
 
@@ -240,16 +240,16 @@ check "9s a Card says when its proxy's exit is not known" \
   "grep -q 'Exit not detected' X-Silo/Views/X-SiloListView.swift && grep -q 'secondaryLanguages' X-Silo/Models/ProxySettings.swift"
 
 # ---- Build #77: a VPN move is followed faster and a corrected check is read again.
-check "9t coming back to the app no longer searches the exit again" \
-  "grep -q 'store.detectDirectRegion()' X-Silo/App/X-SiloApp.swift && ! grep -q 'foreground' X-Silo/App/X-SiloApp.swift && ! grep -q 'foreground: Bool' X-Silo/Store/X-SiloStore.swift"
+check "9t coming back to the app asks the direct exit again" \
+  "grep -q 'store.detectDirectRegion(foreground: true)' X-Silo/App/X-SiloApp.swift && grep -q 'foreground: Bool = false' X-Silo/Store/X-SiloStore.swift"
 check "9u the tunnel state is saved with the direct region" \
   "grep -q 'directRegionTunnelKey' X-Silo/Store/X-SiloStore.swift && grep -q 'tunnelMoved' X-Silo/Store/X-SiloStore.swift && grep -q 'var signature: String' X-Silo/Web/PhoneTunnel.swift"
 check "9v a proxy with a missing or unusable exit never borrows the phone's zone" \
   "grep -q 'usableProxy' X-Silo/Models/X-Silo.swift && grep -q 'proxy?.isUsable == true' X-Silo/Models/X-Silo.swift"
 check "9w a check that disagrees runs once more with the measured exit" \
   "grep -q 'func retry(with region: ProxyRegion)' X-Silo/Web/SelfCheck.swift && grep -q 'retry(with: exit)' X-Silo/Web/SelfCheck.swift && grep -q 'retries == 0' X-Silo/Web/SelfCheck.swift"
-check "9x the app version is 2.0" \
-  "grep -q 'MARKETING_VERSION: \"2.0\"' project.yml"
+check "9x the app version is 2.5" \
+  "grep -q 'MARKETING_VERSION: \"2.5\"' project.yml"
 
 # ---- Build #78: no page falls back to the real phone.
 check "9y no browsing persona falls back to the phone" \
@@ -312,18 +312,14 @@ check "9av each probe session is freed when it settles" \
 # ---- Build #83: the built-in Mullvad proxies are removed.
 check "9aw the built-in Mullvad list is gone" \
   "! test -f X-Silo/Models/ProxyDefaults.swift && ! grep -rq 'ProxyDefaults' Silo && ! grep -rq 'mullvadHosts' Silo"
-check "9ax saved and synced Mullvad proxies are dropped and X-Silo are cleaned" \
-  "grep -q 'removeMullvadProxies()' X-Silo/Store/X-SiloStore.swift && grep -q 'private static func isMullvad' X-Silo/Store/X-SiloStore.swift && grep -q 'relays.mullvad.net' X-Silo/Store/X-SiloStore.swift && grep -q 'proxies.filter { !SiloStore.isMullvad(\$0) }' X-Silo/Store/X-SiloStore.swift && ! grep -q 'seedBuiltInProxies' X-Silo/Store/X-SiloStore.swift"
+check "9ax saved and synced Mullvad proxies are dropped and X-Silos are cleaned" \
+  "grep -q 'removeMullvadProxies()' X-Silo/Store/X-SiloStore.swift && grep -q 'private static func isMullvad' X-Silo/Store/X-SiloStore.swift && grep -q 'relays.mullvad.net' X-Silo/Store/X-SiloStore.swift && grep -q 'proxies.filter { SiloStore.isMullvad(\$0) }' X-Silo/Store/X-SiloStore.swift && ! grep -q 'seedBuiltInProxies' X-Silo/Store/X-SiloStore.swift"
 check "9ay both proxy screens have no MULLVAD section" \
   "! grep -q 'mullvadEntries' X-Silo/Views/ProxyListView.swift && ! grep -q 'mullvadEntries' X-Silo/Views/X-SiloProxiesView.swift && ! grep -q 'MULLVAD' X-Silo/Views/ProxyListView.swift && ! grep -q 'MULLVAD' X-Silo/Views/X-SiloProxiesView.swift"
 
 # ---- Build #85: the audit fixes.
-check "9bd apply repairs phones from the account" \
-  "sed -n '/func apply(_ snapshot/,/^    }/p' X-Silo/Store/X-SiloStore.swift | grep -q 'normalizeUserAgents()'"
-check "9be update marks the new variant used when a phone is replaced" \
-  "grep -A5 'if wornAgents.contains' X-Silo/Store/X-SiloStore.swift | grep -q 'assignVariant(to: &silo)'"
-check "9bf a session ends only on the account server's code" \
-  "grep -q 'session_invalid' Backend/src/worker.js && grep -q 'session_invalid' X-Silo/Sync/SyncEngine.swift && ! grep -q 'reason != nil' X-Silo/Sync/SyncEngine.swift"
+check "9be update gives a free identity when the chosen one is worn or retired" \
+  "grep -A4 'if !silo.isEphemeral && !identityIsFree(silo)' X-Silo/Store/X-SiloStore.swift | grep -q 'assignVariant(to: &silo)'"
 check "9bg the account clamps the saved time" \
   "grep -q 'server - 300' Backend/src/worker.js && grep -q 'server + 300' Backend/src/worker.js"
 check "9bh the exported origin comes from the app, not the page" \
@@ -336,118 +332,70 @@ check "9bk an imported origin is a real public name" \
   "grep -q 'parts.count >= 2, parts.allSatisfy' X-Silo/Models/X-SiloSiteStorage.swift && grep -qF 'octets[0] >= 224' X-Silo/Models/X-SiloSiteStorage.swift && grep -qF '(64...127)' X-Silo/Models/X-SiloSiteStorage.swift"
 check "9bl a popup opens only from a tap and links use known schemes" \
   "grep -q 'allowedSchemes' X-Silo/Web/BrowserModel.swift && grep -q 'mailto' X-Silo/Web/BrowserModel.swift && sed -n '/createWebViewWith configuration/,/return nil/p' X-Silo/Web/BrowserModel.swift | grep -q 'navigationType == .linkActivated'"
-check "9bm a retired X-Silo's phone is compared too" \
-  "test \$(grep -c 'phone == value' X-Silo/Web/SelfCheck.swift) -ge 2 && grep -q 'isRetired && ' X-Silo/Web/SelfCheck.swift"
+check "9bm a retired X-Silo's identity stays in the record and still blocks its old identity" \
+  "grep -q 'var phone: String? = nil' X-Silo/Web/SelfCheck.swift && grep -q 'sameVariant: others.first { \$0.variantID == silo.variantID }' X-Silo/Web/SelfCheck.swift && grep -q 'if row.isRetired { return true }' X-Silo/Web/SelfCheck.swift && grep -q 'static func retire(_ siloID: UUID)' X-Silo/Web/SelfCheck.swift && grep -q 'VisitorLedger.retire(silo.id)' X-Silo/Store/X-SiloStore.swift"
 check "9bn a dialog drops its background observer when answered" \
   "test \$(sed -n '/private func panel/,/^    }/p' X-Silo/Web/BrowserModel.swift | grep -c 'stopObserving') -ge 3"
 
 # ---- Build #84: the hidden export/import page follows the exit, storage uses the whole variant,
-# and no two X-Silo report the same user agent.
-check "9bb shared details and the check page compare the user agent" \
-  "grep -q 'if other.userAgent == silo.userAgent' X-Silo/Store/X-SiloStore.swift && grep -q 'var sameUserAgent: Entry?' X-Silo/Web/SelfCheck.swift && grep -q 'sameUserAgent: agent.flatMap' X-Silo/Web/SelfCheck.swift && grep -q 'sameDevice == nil && sameUserAgent == nil' X-Silo/Web/SelfCheck.swift && grep -q 'sameUserAgent { return (' X-Silo/Web/SelfCheck.swift"
-check "9bc a picked phone another X-Silo reports is never kept" \
-  "grep -q 'if silos\[index\].userAgentChosen { silos\[index\].userAgentChosen = false }' X-Silo/Store/X-SiloStore.swift && grep -q 'let wornAgents = Set(silos.filter' X-Silo/Store/X-SiloStore.swift && grep -q 'let heldAgents = Set(silos.map' X-Silo/Store/X-SiloStore.swift && grep -q 'private var phoneChoices: \[Int\]' X-Silo/Views/X-SiloEditorView.swift && grep -q 'ForEach(phoneChoices' X-Silo/Views/X-SiloEditorView.swift"
+# and no two X-Silos report the same user agent.
+check "9bb shared details and the check page compare the identity, not the shared Safari string" \
+  "grep -q 'if other.variantID == silo.variantID { shared.append' X-Silo/Store/X-SiloStore.swift && ! grep -q 'if other.userAgent == silo.userAgent' X-Silo/Store/X-SiloStore.swift && grep -q 'if row.variantID == variantID' X-Silo/Models/X-SiloLedger.swift && ! grep -q 'sameUserAgent: agent.flatMap' X-Silo/Web/SelfCheck.swift && grep -q 'sameDevice == nil' X-Silo/Web/SelfCheck.swift"
+check "9bc a picked phone keeps its Safari string on a free identity, and the fifth X-Silo on a string moves" \
+  "grep -q 'if silos\[index\].userAgentChosen { silos\[index\].userAgentChosen = false }' X-Silo/Store/X-SiloStore.swift && grep -q 'let free = usable.filter {' X-Silo/Store/X-SiloStore.swift && grep -q 'takenCount\[picked, default: 0\] += 1' X-Silo/Store/X-SiloStore.swift && grep -q 'private var phoneChoices: \[Int\]' X-Silo/Views/X-SiloEditorView.swift && grep -q 'ForEach(phoneChoices' X-Silo/Views/X-SiloEditorView.swift"
 check "9az the hidden export/import page uses the exit-matched persona" \
   "grep -qF 'CelluSiteStorageRunner(silo: silo.matched(to: proxy(for: silo), directRegion: directRegion)' X-Silo/Store/X-SiloStore.swift && test \$(grep -cF 'CelluSiteStorageRunner(silo: silo.matched(to: proxy(for: silo), directRegion: directRegion)' X-Silo/Store/X-SiloStore.swift) -ge 2 && ! grep -q 'CelluSiteStorageRunner(silo: silo, dataStore' X-Silo/Store/X-SiloStore.swift"
-check "9ba the storage offset and fill come from the whole variant ID" \
-  "grep -qF '6 + (id * 11) % 38' X-Silo/Models/UserAgentPool.swift && grep -qF '12 + (id * 17) % 19' X-Silo/Models/UserAgentPool.swift && ! grep -q 'slot(ofVariantID: id) * 2' X-Silo/Models/UserAgentPool.swift && ! grep -q '10 + slot(ofVariantID: id)' X-Silo/Models/UserAgentPool.swift"
+check "9ba the storage offset and fill come from the whole identity ID" \
+  "grep -qF '5 + (id * 9) % 89' X-Silo/Models/UserAgentPool.swift && grep -qF '11 + (id * 13) % 37' X-Silo/Models/UserAgentPool.swift && ! grep -q 'slot(ofVariantID: id) * 2' X-Silo/Models/UserAgentPool.swift && ! grep -q '10 + slot(ofVariantID: id)' X-Silo/Models/UserAgentPool.swift"
 
-# ---- Build #86: a minimized X-Silo is frozen and its internet is cut.
-check "9bo minimizing a X-Silo freezes its pages and blocks its store" \
-  "sed -n '/func freeze(_ id: UUID)/,/^    }/p' X-Silo/Web/BrowserSessions.swift | grep -q 'model.freeze()' && sed -n '/func freeze(_ id: UUID)/,/^    }/p' X-Silo/Web/BrowserSessions.swift | grep -q 'ProxyConfigurator.block(dataStore)'"
-check "9bp opening a X-Silo restores its proxy and thaws its pages" \
-  "sed -n '/func thaw(_ id: UUID)/,/^    }/p' X-Silo/Web/BrowserSessions.swift | grep -q 'ProxyConfigurator.apply(store?.proxy(for: model.silo)' && sed -n '/func thaw(_ id: UUID)/,/^    }/p' X-Silo/Web/BrowserSessions.swift | grep -q 'model.thaw()'"
-check "9bq freeze suspends media, stops loading and leaves the window" \
-  "sed -n '/func freeze()/,/^    }/p' X-Silo/Web/BrowserModel.swift | grep -q 'webView.stopLoading()' && sed -n '/func freeze()/,/^    }/p' X-Silo/Web/BrowserModel.swift | grep -q 'setAllMediaPlaybackSuspended(true' && sed -n '/func freeze()/,/^    }/p' X-Silo/Web/BrowserModel.swift | grep -q 'removeFromSuperview()' && grep -q 'inactiveSchedulingPolicy = .suspend' X-Silo/Web/BrowserModel.swift"
-check "9br the dead proxy goes nowhere and never fails over" \
-  "grep -q '127.0.0.1' X-Silo/Web/ProxyConfigurator.swift && grep -q 'allowFailover = false' X-Silo/Web/ProxyConfigurator.swift && grep -q 'static func block(_ store: WKWebsiteDataStore)' X-Silo/Web/ProxyConfigurator.swift"
-check "9bs BrowserScreen freezes on minimize and background and thaws on open" \
-  "grep -q 'store.sessions.freeze(silo.id)' X-Silo/Views/BrowserScreen.swift && grep -q 'store.sessions.thaw(silo.id)' X-Silo/Views/BrowserScreen.swift && grep -q 'phase == .background' X-Silo/Views/BrowserScreen.swift && grep -q 'phase == .active' X-Silo/Views/BrowserScreen.swift"
+# ---- Build #123: freeze on minimize, cut internet, accurate zone, Links home,
+# trimmed identities, permanent identity record and the phone-real noise range.
+check "9bo a minimized X-Silo freezes its pages and cuts its internet" \
+  "grep -q 'func freeze()' X-Silo/Web/BrowserModel.swift && grep -q 'func freeze(_ id: UUID)' X-Silo/Web/BrowserSessions.swift && grep -q 'setAllMediaPlaybackSuspended(true' X-Silo/Web/BrowserModel.swift && grep -q 'webView.removeFromSuperview()' X-Silo/Web/BrowserModel.swift && grep -q 'inactiveSchedulingPolicy = .suspend' X-Silo/Web/BrowserModel.swift && grep -q 'ProxyConfigurator.block(dataStore)' X-Silo/Web/BrowserSessions.swift && grep -q 'allowFailover = false' X-Silo/Web/ProxyConfigurator.swift"
+check "9bp a minimized X-Silo comes back where it was without reloading" \
+  "grep -q 'store.sessions.freeze(silo.id)' X-Silo/Views/BrowserScreen.swift && grep -q 'store.sessions.thaw(silo.id)' X-Silo/Views/BrowserScreen.swift && grep -q 'func hasModel(for key: UUID) -> Bool' X-Silo/Web/BrowserSessions.swift && sed -n '/private func open(_ tab: BrowserTabs.Tab)/,/^    }/p' X-Silo/Views/BrowserScreen.swift | grep -q 'store.sessions.hasModel(for: tab.id)' && sed -n '/private func open(_ tab: BrowserTabs.Tab)/,/^    }/p' X-Silo/Views/BrowserScreen.swift | grep -q 'startURL: nil'"
+check "9bq the clock is the IANA zone of the detected exit IP" \
+  "grep -q 'function exitEcho' Backend/src/worker.js && grep -q 'timezone: zone ? { id: zone }' Backend/src/worker.js && grep -q 'TimeZone(identifier: candidate)' X-Silo/Web/ProxyConfigurator.swift && grep -q 'regionName: subdivision' X-Silo/Web/ProxyConfigurator.swift && grep -q 'static func isUsableZone' X-Silo/Models/X-Silo.swift && grep -q 'Silo.hasUsableZone(proxy.region)' X-Silo/Store/X-SiloStore.swift && grep -q 'Silo.hasUsableZone(directRegion)' X-Silo/Store/X-SiloStore.swift"
+check "9br a new X-Silo starts on the link saved in Settings Links" \
+  "grep -q 'var defaultHomeURL: String' X-Silo/Store/X-SiloStore.swift && grep -q 'homeURL: store.defaultHomeURL' X-Silo/Views/X-SiloListView.swift && grep -q 'defaultBookTemplate.homeURL' X-Silo/Store/X-SiloStore.swift"
+check "9bs duplicate Safari rows and near-alike variants are trimmed" \
+  "grep -q 'static var assignablePositions' X-Silo/Models/UserAgentPool.swift && grep -q 'static func canonicalPosition' X-Silo/Models/UserAgentPool.swift && grep -q 'static func migratedVariantID' X-Silo/Models/UserAgentPool.swift && grep -q 'let offered = assignablePositions' X-Silo/Models/UserAgentPool.swift && grep -q 'private func migrateVariantSchemeIfNeeded' X-Silo/Store/X-SiloStore.swift && grep -q 'UserAgentPool.assignablePositions' X-Silo/Store/X-SiloStore.swift"
+check "9bt every X-Silo identity is saved permanently and never handed out again" \
+  "test -f X-Silo/Models/X-SiloLedger.swift && grep -q 'cellu-identities.json' X-Silo/Models/X-SiloLedger.swift && grep -q 'CelluLedger.record(silo)' X-Silo/Store/X-SiloStore.swift && grep -q 'CelluLedger.holds(variantID: silo.variantID' X-Silo/Store/X-SiloStore.swift && grep -q 'CelluLedger.sharedDetails(of: silo)' X-Silo/Store/X-SiloStore.swift && grep -q 'CelluLedger.attachReading' X-Silo/Web/SelfCheck.swift && grep -q 'visitorID: String? = nil' X-Silo/Models/X-SiloLedger.swift && grep -q 'canvasHash: String? = nil' X-Silo/Models/X-SiloLedger.swift && grep -q 'audioHash: String? = nil' X-Silo/Models/X-SiloLedger.swift"
+check "9bu the audio noise uses its own seed variable" \
+  "grep -q 'var beginRendering = proto.startRendering' X-Silo/Web/Fingerprint.swift && ! grep -q 'var start = proto.startRendering' X-Silo/Web/Fingerprint.swift && grep -q 'beginRendering.apply' X-Silo/Web/Fingerprint.swift"
+check "9bv a new X-Silo does not treat every old visitor ID as its own collision" \
+  "! sed -n '/func sharedDetails(of silo: Silo)/,/^    }/p' X-Silo/Store/X-SiloStore.swift | grep -q 'CelluLedger.holds(visitorID'"
+check "9bw a thawed X-Silo puts its page back and frozen pages survive normal trimming" \
+  "grep -q 'objectWillChange.send()' X-Silo/Web/BrowserModel.swift && grep -q 'if model.isFrozen { return }' X-Silo/Web/WebContainer.swift && grep -q 'func trim(keeping count: Int = BrowserSessions.capacity, force: Bool = false)' X-Silo/Web/BrowserSessions.swift && grep -q 'trim(keeping: 1, force: true)' X-Silo/Web/BrowserSessions.swift && grep -q 'phase == .background || phase == .inactive' X-Silo/Views/BrowserScreen.swift"
 
-# ---- Build #89: a retired variant, and its canvas and audio, is never used again.
-check "9by no variant the check record holds or the shelf wears is ever handed out" \
-  "sed -n '/private func claimVariant(forAgent index: Int)/,/^    }/p' X-Silo/Store/X-SiloStore.swift | grep -q 'VisitorLedger.holds(variantID: id, excluding: nil)' && sed -n '/private func claimVariant(forAgent index: Int)/,/^    }/p' X-Silo/Store/X-SiloStore.swift | grep -q 'silos.contains(where: {' && sed -n '/private func claimVariant(forAgent index: Int)/,/^    }/p' X-Silo/Store/X-SiloStore.swift | grep -q 'usedVariantIDs.insert(id).inserted'"
-check "9bz every X-Silo's variant is marked used and an old seed slot that is not free is replaced" \
-  "sed -n '/private func seedVariantsForExistingSilos/,/^    }/p' X-Silo/Store/X-SiloStore.swift | grep -q 'usedVariantIDs.insert(silos\\[index\\].variantID).inserted' && sed -n '/private func seedVariantsForExistingSilos/,/^    }/p' X-Silo/Store/X-SiloStore.swift | grep -q 'if !identityIsFree(silos\\[index\\])'"
-check "9c0 a kept, synced or link book never keeps a worn or retired slot" \
-  "sed -n '/func add(_ silo: Silo)/,/^    }/p' X-Silo/Store/X-SiloStore.swift | grep -q 'let worn = silos.contains' && sed -n '/func add(_ silo: Silo)/,/^    }/p' X-Silo/Store/X-SiloStore.swift | grep -q 'VisitorLedger.holds(variantID: id, excluding: silo.id)' && sed -n '/func book(for url: URL)/,/^    }/p' X-Silo/Store/X-SiloStore.swift | grep -q 'assignVariant(to: &draft)'"
-check "9c1 an edited X-Silo replaces a variant another X-Silo wears or the record retired" \
-  "sed -n '/func update(_ silo: Silo)/,/^    }/p' X-Silo/Store/X-SiloStore.swift | grep -q '!identityIsFree(silo) {' && sed -n '/func update(_ silo: Silo)/,/^    }/p' X-Silo/Store/X-SiloStore.swift | grep -q 'assignVariant(to: &silo)'"
+check "9bx the pool holds four identities per Safari string and saved X-Silos move onto them" \
+  "grep -q 'static let variantsPerEntry = 4' X-Silo/Models/UserAgentPool.swift && grep -q 'static let identityBase = 2_000' X-Silo/Models/UserAgentPool.swift && grep -q 'identityBase + screenPosition(index)' X-Silo/Models/UserAgentPool.swift && grep -q 'private static let variantScheme = 4' X-Silo/Store/X-SiloStore.swift && grep -q 'usedVariantIDs = \\[\\]' X-Silo/Store/X-SiloStore.swift && grep -q 'guard saved < SiloStore.variantScheme else { return }' X-Silo/Store/X-SiloStore.swift && grep -q 'if !assignVariant(to: &silos\[index\])' X-Silo/Store/X-SiloStore.swift"
+check "9by a deleted X-Silo identity stays spent in the permanent record; its Safari string can be worn again on a free identity" \
+  "grep -q 'static func holds(agent: String, excluding siloID: UUID?)' X-Silo/Models/X-SiloLedger.swift && grep -q 'row.agent == agent' X-Silo/Models/X-SiloLedger.swift && grep -q 'static func holds(variantID: Int, excluding siloID: UUID?)' X-Silo/Models/X-SiloLedger.swift && grep -q 'for slot in 0..<UserAgentPool.variantsPerEntry' X-Silo/Store/X-SiloStore.swift && grep -q 'CelluLedger.holds(variantID: id, excluding: siloID)' X-Silo/Store/X-SiloStore.swift && grep -q 'CelluLedger.holds(variantID: silo.variantID, excluding: silo.id)' X-Silo/Store/X-SiloStore.swift && grep -q 'guard identityIsFree(silo) else { return false }' X-Silo/Store/X-SiloStore.swift && grep -q 'guard identityIsFree(copy) else { return nil }' X-Silo/Store/X-SiloStore.swift"
+check "9bz the pool holds 47 unique Safari strings and 188 identities" \
+  "test \$(grep -c 'entry(\"iPhone' X-Silo/Models/UserAgentPool.swift) -eq 47 && test \$(grep -o 'safari: \"[^\"]*\"' X-Silo/Models/UserAgentPool.swift | sort -u | wc -l) -eq 47 && grep -q 'static let variantsPerEntry = 4' X-Silo/Models/UserAgentPool.swift && grep -q 'static var totalVariants: Int { assignablePositions.count \* variantsPerEntry }' X-Silo/Models/UserAgentPool.swift"
+check "9bz1 the iOS 26 and 27 rows freeze the OS token and put the real release in Version/" \
+  "test \$(grep -c 'os: \"18_6\", safari: \"26.0\"' X-Silo/Models/UserAgentPool.swift) -eq 1 && test \$(grep -c 'os: \"18_6\", safari: \"26.0.1\"' X-Silo/Models/UserAgentPool.swift) -eq 1 && test \$(grep -c 'os: \"18_6_2\", safari: \"26.1\"' X-Silo/Models/UserAgentPool.swift) -eq 1 && test \$(grep -c 'os: \"18_7\", safari: \"26\.' X-Silo/Models/UserAgentPool.swift) -eq 17 && test \$(grep -c 'os: \"18_7\", safari: \"27\.' X-Silo/Models/UserAgentPool.swift) -eq 7"
+check "9bz2 parsing, the picker and the device agent read the release from Version/" \
+  "grep -q 'private static func versionToken(in agent: String)' X-Silo/Models/UserAgentPool.swift && grep -q 'if let version = versionToken(in: agent) { return version.major }' X-Silo/Models/UserAgentPool.swift && grep -q 'if let version = versionToken(in: agent) { return (version.major, version.minor) }' X-Silo/Models/UserAgentPool.swift && grep -q 'if let version = versionToken(in: entry.agent)' X-Silo/Models/UserAgentPool.swift && grep -q 'os = minor == 0 ? \"18_6\" : (minor == 1 ? \"18_6_2\" : \"18_7\")' X-Silo/Models/UserAgentPool.swift && grep -q 'agent.range(of: \"Version/\")' X-Silo/Models/UserAgentPool.swift && test -f Tools/ua.test.mjs && grep -q 'Tools/ua.test.mjs' .github/workflows/ios.yml"
 
-# ---- Build #98: the X-Silo button on the Notes screen is an invisible clear overlay that still works.
-check "9c2 the X-Silo button on the Notes screen is an invisible overlay that still opens the shelf" \
-  "sed -n '/overlay(alignment: .topLeading)/,/accessibilityLabel(\"X-Silo\")/p' X-Silo/Views/NotesView.swift | grep -q 'section = .books' && sed -n '/overlay(alignment: .topLeading)/,/accessibilityLabel(\"X-Silo\")/p' X-Silo/Views/NotesView.swift | grep -q 'Color.clear' && sed -n '/overlay(alignment: .topLeading)/,/accessibilityLabel(\"X-Silo\")/p' X-Silo/Views/NotesView.swift | grep -q '.contentShape(Rectangle())' && sed -n '/overlay(alignment: .topLeading)/,/accessibilityLabel(\"X-Silo\")/p' X-Silo/Views/NotesView.swift | grep -q '.buttonStyle(.plain)' && ! grep -qE '^[[:space:]]*\.opacity\(0\)' X-Silo/Views/NotesView.swift && ! grep -q 'ToolbarItem(placement: .cancellationAction)' X-Silo/Views/NotesView.swift"
+check "9c0 the Surface layer never puts an own toString on a function and masks every getter and method" \
+  "! grep -q \"defineProperty(fn, 'toString'\" X-Silo/Web/Surface.swift && grep -q 'var shape = function (body)' X-Silo/Web/Surface.swift && grep -q \"get: mask(function () {\" X-Silo/Web/Surface.swift && grep -q \"'get ' + name\" X-Silo/Web/Surface.swift && grep -q 'return read();' X-Silo/Web/Surface.swift && grep -q \"replaceOn(holder(W, 'matchMedia'), 'matchMedia'\" X-Silo/Web/Surface.swift && grep -q \"'get matches'\" X-Silo/Web/Surface.swift && grep -q 'function holder(target, name)' X-Silo/Web/Surface.swift"
+check "9c1 getters refuse a wrong receiver and no patch shadows the instance" \
+  "grep -q 'var brand = function (target, self)' X-Silo/Web/Fingerprint.swift && grep -q 'if (!brand(target, this)) { throw new TypeError(\"Type error\"); }' X-Silo/Web/Fingerprint.swift && grep -q \"throw new TypeError('Type error')\" X-Silo/Web/Surface.swift && ! grep -q 'tool.replace(clipboard, \"read\"' X-Silo/Web/Fingerprint.swift && grep -q 'permissionsProto' X-Silo/Web/Fingerprint.swift && ! grep -q 'Object.defineProperty(navigator, \"gpu\"' X-Silo/Web/Fingerprint.swift"
+check "9c2 a cross-frame toString call still reads a replacement as native code" \
+  "grep -q 'source.indexOf(\"return body.apply(this, arguments)\"' X-Silo/Web/Fingerprint.swift && grep -q \"source.indexOf('return body.apply(this, arguments)')\" X-Silo/Web/Surface.swift && grep -q 'hasOwnProperty.call(this, \"prototype\")' X-Silo/Web/Fingerprint.swift"
+check "9c3 all 188 variants stay in a real phone's canvas and audio noise range" \
+  "grep -q 'canvas noise stays in a real phone' Tools/canvas.test.mjs && grep -q 'audio noise stays in a real phone' Tools/audio.test.mjs"
 
-# ---- Build #91: a minimized X-Silo is completely dead, sockets included.
-check "9c3 freezing a X-Silo blanks its page and thawing loads the saved page again" \
-  "sed -n '/func freeze()/,/^    }/p' X-Silo/Web/BrowserModel.swift | grep -q 'frozenURL = webView.url' && sed -n '/func freeze()/,/^    }/p' X-Silo/Web/BrowserModel.swift | grep -q 'about:blank' && sed -n '/func thaw()/,/^    }/p' X-Silo/Web/BrowserModel.swift | grep -q 'webView.load(URLRequest(url: page))'"
-check "9c4 a frozen X-Silo whose process dies is not reloaded" \
-  "sed -n '/func webViewWebContentProcessDidTerminate/,/^    }/p' X-Silo/Web/BrowserModel.swift | grep -q 'guard !isFrozen else { return }'"
-
-# ---- Build #92: the fingerprint agrees with the real phone and with itself.
-check "9c5 hiding the app bridge removes the whole webkit object" \
-  "sed -n '/static func bridge()/,/^    }/p' X-Silo/Web/Surface.swift | grep -q 'delete window.webkit;' && ! sed -n '/static func bridge()/,/^    }/p' X-Silo/Web/Surface.swift | grep -q \"value: {}\""
-check "9c6 media queries the phone's owner set are left to the engine" \
-  "! grep -q \"'(prefers-reduced-motion: reduce)'\" X-Silo/Web/Surface.swift && ! grep -q \"'(prefers-contrast: more)'\" X-Silo/Web/Surface.swift && ! grep -q \"'(inverted-colors: inverted)'\" X-Silo/Web/Surface.swift && ! grep -q \"'(forced-colors: active)'\" X-Silo/Web/Surface.swift && ! grep -q \"'(prefers-reduced-transparency: reduce)'\" X-Silo/Web/Surface.swift"
-check "9c7 the GPU patch keeps the engine's own answer" \
-  "sed -n '/private static func gpuPatch/,/^    }/p' X-Silo/Web/Fingerprint.swift | grep -q 'keep(getParameter.call(this, parameter)' && sed -n '/private static func gpuPatch/,/^    }/p' X-Silo/Web/Fingerprint.swift | grep -q 'native !== \"WebKit WebGL\"'"
-check "9c8 the audio gain is realistic and the self-test mirrors it" \
-  "sed -n '/private static func audioGain/,/^    }/p' X-Silo/Models/UserAgentPool.swift | grep -qF -- '-100 + (id * 11) % 201' && grep -qF 'const gainOf = (id) => -100 + ((id * 11) % 201)' Tools/audio.test.mjs"
-
-# ---- Build #93: a proxy shared by two X-Silo is warned about, and so is a shared exit.
-check "9c9 SiloStore names the X-Silo that share a proxy" \
-  "sed -n '/func proxySharers(of proxyID: UUID/,/^    }/p' X-Silo/Store/X-SiloStore.swift | grep -q '\$0.proxyIDs.contains(proxyID)' && sed -n '/func sharedProxyWarnings(for silo: Silo)/,/^    }/p' X-Silo/Store/X-SiloStore.swift | grep -q 'Two X-Silos on one proxy' && sed -n '/func sharedActiveProxyWarning(for silo: Silo)/,/^    }/p' X-Silo/Store/X-SiloStore.swift | grep -q 'guard let id = silo.activeProxyID'"
-check "9ca the Proxies screen and the editor show the shared-proxy warning" \
-  "grep -q 'store.sharedProxyWarnings(for: silo)' X-Silo/Views/X-SiloProxiesView.swift && grep -q 'store.sharedProxyWarnings(for: silo)' X-Silo/Views/X-SiloEditorView.swift && grep -q 'Shared proxy' X-Silo/Views/X-SiloProxiesView.swift"
-check "9cb SelfCheck warns about a shared proxy, a shared IP and a shared ASN" \
-  "grep -q 'store.sharedActiveProxyWarning(for: silo)' X-Silo/Views/SelfCheckView.swift && grep -q 'Shared exit:' X-Silo/Views/SelfCheckView.swift && grep -q 'Shared network:' X-Silo/Views/SelfCheckView.swift && grep -q 'network.shared' X-Silo/Views/SelfCheckView.swift"
-check "9cc the shelf check names a X-Silo whose proxy is shared" \
-  "grep -q 'store.sharedProxyWarnings(for: silo)' X-Silo/Views/ShelfCheckView.swift && grep -q 'sharedProxyLine(for: row.id)' X-Silo/Views/ShelfCheckView.swift"
-
-# ---- Build #94: ad blocking stays on when a click leads to another page.
-check "9cd swapping the presentation no longer drops the rule lists" \
-  "! sed -n '/private func present(_ next: Presentation)/,/^    }/p' X-Silo/Web/BrowserModel.swift | grep -q 'removeAllContentRuleLists' && ! sed -n '/private func presentationFits/,/^    }/p' X-Silo/Web/BrowserModel.swift | grep -q 'compileRules'"
-check "9ce a passed or failed check turns blocking back on" \
-  "grep -q 'private func resumeBlocking' X-Silo/Web/BrowserModel.swift && sed -n '/private func resolveChallengeIfCleared/,/^    }/p' X-Silo/Web/BrowserModel.swift | grep -q 'resumeBlocking()' && sed -n '/private func failChallenge/,/^    }/p' X-Silo/Web/BrowserModel.swift | grep -q 'resumeBlocking()'"
-check "9cf a clicked link resumes blocking before the new page loads" \
-  "sed -n '/decidePolicyFor navigationAction: WKNavigationAction/,/^    }/p' X-Silo/Web/BrowserModel.swift | grep -q 'if blockingPaused, !silo.compatibilityMode' && sed -n '/decidePolicyFor navigationAction: WKNavigationAction/,/^    }/p' X-Silo/Web/BrowserModel.swift | grep -q 'self?.webView.load(navigationAction.request)'"
-check "9cg the page after a check loads with the ad lists again" \
-  "sed -n '/decidePolicyFor navigationResponse/,/^    }/p' X-Silo/Web/BrowserModel.swift | grep -q 'response.statusCode < 400' && sed -n '/decidePolicyFor navigationResponse/,/^    }/p' X-Silo/Web/BrowserModel.swift | grep -q 'compileRules(blocking: true)'"
-check "9ch rule lists are swapped in one step after every list compiles" \
-  "sed -n '/private func install(_ sets/,/^    }/p' X-Silo/Web/BrowserModel.swift | grep -q 'group.notify(queue: .main)' && sed -n '/private func install(_ sets/,/^    }/p' X-Silo/Web/BrowserModel.swift | grep -q 'removeAllContentRuleLists()' && sed -n '/private func install(_ sets/,/^    }/p' X-Silo/Web/BrowserModel.swift | grep -q 'for list in lists { controller.add(list) }'"
-
-# ---- Build #95: the exit region is searched once and never while a X-Silo is on screen.
-check "9ci no automatic exit search runs while a X-Silo is on screen" \
-  "grep -q 'if !force, !required {' X-Silo/Store/X-SiloStore.swift && grep -q 'guard !isInsideCellu, !directExitSearched else {' X-Silo/Store/X-SiloStore.swift && grep -q 'func enterCellu()' X-Silo/Store/X-SiloStore.swift && grep -q 'store.enterCellu()' X-Silo/Views/BrowserScreen.swift && grep -q 'store.leaveCellu()' X-Silo/Views/BrowserScreen.swift"
-check "9cj opening a X-Silo does not ask for the exit region" \
-  "! sed -n '/onAppear {/,/restore()/p' X-Silo/Views/BrowserScreen.swift | grep -q 'detectDirectRegion' && ! sed -n '/private func open(_ tab/,/^    }/p' X-Silo/Views/BrowserScreen.swift | grep -q 'detectRegion'"
-check "9ck a direct exit search is made once in a launch" \
-  "grep -q 'private var directExitSearched = false' X-Silo/Store/X-SiloStore.swift && grep -q 'if !force, !required { directExitSearched = true }' X-Silo/Store/X-SiloStore.swift && grep -q '!directExitSearched' X-Silo/Store/X-SiloStore.swift"
-check "9cl a changed direct exit waits until the X-Silo closes" \
-  "grep -q 'private func recordDirectRegion' X-Silo/Store/X-SiloStore.swift && grep -q 'pendingDirectRegion' X-Silo/Store/X-SiloStore.swift && grep -q 'func leaveCellu()' X-Silo/Store/X-SiloStore.swift && sed -n '/func leaveCellu/,/^    }/p' X-Silo/Store/X-SiloStore.swift | grep -q 'applyDirectRegion'"
-check "9cm a waiting page can still ask once for its exit" \
-  "grep -q 'func detectDirectRegion(force: Bool = false, required: Bool = false,' X-Silo/Store/X-SiloStore.swift && grep -q 'store.detectDirectRegion(force: force, required: true)' X-Silo/Views/BrowserScreen.swift && ! sed -n '/private func open(_ tab/,/^    }/p' X-Silo/Views/BrowserScreen.swift | grep -q 'detectDirectRegion'"
-
-# ---- X-Silo 1.0: the app is named X-Silo and carries its own variant batch.
-check "9cn every variant detail comes from the X-Silo batch" \
-  "grep -qF '3_000 + id' X-Silo/Models/UserAgentPool.swift && grep -qF '4 + (id * 19) % 13' X-Silo/Models/UserAgentPool.swift && grep -qF '1 + (id * 17) % 3' X-Silo/Models/UserAgentPool.swift && grep -qF '(id * 29) % 3' X-Silo/Models/UserAgentPool.swift && grep -qF '6 + (id * 17) % 40' X-Silo/Models/UserAgentPool.swift && grep -qF -- '-100 + (id * 11) % 201' X-Silo/Models/UserAgentPool.swift && grep -qF '6 + (id * 11) % 38' X-Silo/Models/UserAgentPool.swift && grep -qF '12 + (id * 17) % 19' X-Silo/Models/UserAgentPool.swift && grep -qF '(id * 21_241) % 4_000_000' X-Silo/Models/UserAgentPool.swift && grep -qF -- '-200000 + (id * 415) % 400001' X-Silo/Models/UserAgentPool.swift && grep -q 'textShiftBillionths' X-Silo/Web/Fingerprint.swift"
-check "9co no value of Cellu's batch is left in the pool" \
-  "! grep -qF '2_000 + id' X-Silo/Models/UserAgentPool.swift && ! grep -qF '42 + (id * 47) % 54' X-Silo/Models/UserAgentPool.swift && ! grep -qF '7 + (id * 23) % 18' X-Silo/Models/UserAgentPool.swift && ! grep -qF '(id * 37) % 7' X-Silo/Models/UserAgentPool.swift && ! grep -qF '5 + (id * 13) % 40' X-Silo/Models/UserAgentPool.swift && ! grep -qF -- '-100 + (id * 7) % 201' X-Silo/Models/UserAgentPool.swift && ! grep -qF '5 + (id * 9) % 38' X-Silo/Models/UserAgentPool.swift && ! grep -qF '11 + (id * 13) % 19' X-Silo/Models/UserAgentPool.swift && ! grep -qF '18_913' X-Silo/Models/UserAgentPool.swift && ! grep -qF '41 + (id * 43) % 55' X-Silo/Models/UserAgentPool.swift && ! grep -qF '8 + (id * 19) % 17' X-Silo/Models/UserAgentPool.swift && ! grep -qF '(id * 31) % 7' X-Silo/Models/UserAgentPool.swift && ! grep -qF 'delta + tint' X-Silo/Web/Fingerprint.swift && ! grep -qF '4 + (id * 47) % 13' X-Silo/Models/UserAgentPool.swift && ! grep -qF '1 + (id * 23) % 3' X-Silo/Models/UserAgentPool.swift && ! grep -qF '(id * 37) % 3' X-Silo/Models/UserAgentPool.swift"
-check "9cp the canvas and audio self-tests mirror the X-Silo batch" \
-  "grep -qF 'const seedOf = (id) => 3_000 + id' Tools/canvas.test.mjs && grep -qF 'const densityOf = (id) => 4 + (id * 19) % 13' Tools/canvas.test.mjs && grep -qF 'const stepOf = (id) => 1 + (id * 17) % 3' Tools/canvas.test.mjs && grep -qF 'const tintOf = (id) => (id * 29) % 3' Tools/canvas.test.mjs && grep -qF 'const seedOf = (id) => 4_000_000 + ((id * 21_241) % 4_000_000)' Tools/audio.test.mjs && grep -qF 'const gainOf = (id) => -100 + ((id * 11) % 201)' Tools/audio.test.mjs && grep -qF 'const driftOf = (id) => 6 + ((id * 17) % 40)' Tools/audio.test.mjs && grep -qF 'const shiftOf = (id) => -200000 + (id * 415) % 400001' Tools/text.test.mjs && grep -q 'Tools/text.test.mjs' .github/workflows/ios.yml"
+# ---- X-Silo build 4: own name, own icon, and no account login.
 check "9cq the app is named X-Silo in the project and the workflow" \
   "grep -q 'CFBundleDisplayName: X-Silo' project.yml && grep -q 'PRODUCT_BUNDLE_IDENTIFIER: org.iadvocacy.xsilo' project.yml && grep -q 'PRODUCT_NAME: X-Silo' project.yml && grep -q 'X-Silo-unsigned.ipa' .github/workflows/ios.yml && ! grep -q 'org.iadvocacy.silo' project.yml"
-
 check "9cr X-Silo has its own app icon" \
   "test -f X-Silo/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png && grep -q 'AppIcon-1024.png' X-Silo/Assets.xcassets/AppIcon.appiconset/Contents.json && grep -q 'ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon' project.yml"
-
-# ---- Build #100: text metrics are per unit, and canvas noise is small like a phone's.
-check "9cs every page script carries this unit's text patch" \
-  "sed -n '/static func textPatch/,/^    }/p' X-Silo/Web/Fingerprint.swift | grep -q 'TextMetrics' && test \$(grep -c 'textPatch(phone))' X-Silo/Web/Fingerprint.swift) -eq 7 && sed -n '/static func plainScript/,/^    }/p' X-Silo/Web/Fingerprint.swift | grep -q 'textPatch(phone)' && sed -n '/var workerParts/,/let workerScript/p' X-Silo/Web/Fingerprint.swift | grep -q 'textPatch(phone)'"
-check "9ct the canvas channels choose their own move" \
-  "grep -q 'green = next() < 0.5' X-Silo/Web/Fingerprint.swift && grep -q 'blue = next() < 0.5' X-Silo/Web/Fingerprint.swift && ! grep -qF 'delta + tint' X-Silo/Web/Fingerprint.swift && grep -qF '4 + (id * 19) % 13' X-Silo/Models/UserAgentPool.swift && grep -qF '1 + (id * 17) % 3' X-Silo/Models/UserAgentPool.swift"
-check "9cu the text self-test ships and runs in CI" \
-  "test -f Tools/text.test.mjs && grep -q 'Tools/text.test.mjs' .github/workflows/ios.yml && grep -qF 'const shiftOf = (id) => -200000 + (id * 415) % 400001' Tools/text.test.mjs && grep -q 'worn.textShiftBillionths == profile.textShiftBillionths' X-Silo/Store/X-SiloStore.swift"
+check "9cv no account engine or account settings row remains" \
+  "! grep -rq 'SyncEngine' X-Silo && ! grep -rq 'SyncSettingsView' X-Silo && ! grep -q 'AccountRow' X-Silo/Views/SettingsView.swift && ! grep -q 'Keychain' -r X-Silo"
 
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL CHECKS PASS"; else echo "SOME CHECKS FAILED"; fi

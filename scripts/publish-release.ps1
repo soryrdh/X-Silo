@@ -2,9 +2,9 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $ipa = Join-Path $root 'x-silo\artifacts\X-Silo-unsigned.ipa'
 $repoName = 'X-Silo'
-$tag = 'build-3'
-$title = 'X-Silo 2.0 (build 3)'
-$notes = 'X-Silo 2.0, build 3. Two fixes for the phone tells, the same as Cellu build 100. (1) Text metrics (measureText width and bounding boxes) now move by a tiny per-unit shift, ±0.02%; the font list stays the real iPhone one. (2) Canvas noise is smaller, like a real panel: 4% to 16% of pixels move by 1 to 3 steps, and green and blue choose their own direction so no fixed colour rule is left. Audio is as in build 2. Your X-Silos keep their phone and their place in the shelf. Unsigned IPA for sideloading.'
+$tag = 'build-4'
+$title = 'X-Silo 2.5 (build 4)'
+$notes = 'X-Silo 2.5, build 4. An exact copy of Cellu build 131 (60.0): the same 47-row Safari user agent pool with 4 identities each (188 variants), frozen OS tokens on iOS 26 and 27 rows, canvas and audio noise, and all current fixes. The account login is removed: X-Silo needs no account, opens straight to the shelf and notes, has no sign-in page or account settings, and the exit check uses the X-Silo server directly. X-Silos keep their phone and their place in the shelf. Unsigned IPA for sideloading.'
 
 $accounts = @(
     @('aloayeigueh-stack', 'github-old.txt'),

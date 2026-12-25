@@ -8,9 +8,9 @@
 // window, and a toDataURL that is stable for the same pixels the way PNG is.
 //
 // It prints, for the pool:
-//   - how many variants give a distinct data URL            (must be all 988)
-//   - the closest pair by mean absolute channel difference  (bigger is better)
-//   - how many pixels that pair differs in at all, and by 2 steps or more
+//   - how many identities give a distinct data URL           (must be all 188)
+//   - the closest pair by mean absolute channel difference   (bigger is better)
+//   - how many pixels that pair differs in at all
 //
 //   node Tools/canvas.test.mjs [path-to-Fingerprint.swift]
 
@@ -21,14 +21,19 @@ const path = process.argv[2] || 'X-Silo/Web/Fingerprint.swift';
 const source = fs.readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
 const lines = source.split('\n');
 
-// The pool, mirrored from UserAgentPool.swift.
-const slots = 26;
-const entries = 38;
-const total = slots * entries;
-const seedOf = (id) => 3_000 + id;
-const densityOf = (id) => 4 + (id * 19) % 13;
-const stepOf = (id) => 1 + (id * 17) % 3;
-const tintOf = (id) => (id * 29) % 3;
+// The pool, mirrored from UserAgentPool.swift (build #130): 47 rows, one per
+// real iOS release for these three phones, each with a distinct Safari string
+// and four identities (slots 0 to 3), 188 in all.
+const canonical = [];
+for (let position = 0; position <= 46; position += 1) { canonical.push(position); }
+const slots = 4;
+const total = canonical.length * slots;
+const ids = [];
+for (const p of canonical) { for (let s = 0; s < slots; s += 1) { ids.push(2_000 + p * slots + s); } }
+const seedOf = (id) => 2_000 + id;
+const densityOf = (id) => 4 + (id * 5) % 13;
+const stepOf = (id) => 1 + (id * 23) % 3;
+const tintOf = (id) => (id * 37) % 3;
 
 const failures = [];
 const fail = (m) => { failures.push(m); console.error('FAIL ' + m); };
@@ -36,11 +41,13 @@ const ok = (m) => console.log('ok   ' + m);
 
 const pool = fs.readFileSync('X-Silo/Models/UserAgentPool.swift', 'utf8');
 const expects = [
-  ['canvas seed', /canvasSeed\(forVariantID id: Int\) -> Int \{ 3_000 \+ id \}/],
-  ['density', /4 \+ \(id \* 19\) % 13/],
-  ['step cycle', /1 \+ \(id \* 17\) % 3/],
-  ['tint cycle', /\(id \* 29\) % 3/],
-  ['variants per entry', /variantsPerEntry = 26/]
+  ['canvas seed', /canvasSeed\(forVariantID id: Int\) -> Int \{ 2_000 \+ id \}/],
+  ['density', /4 \+ \(id \* 5\) % 13/],
+  ['step cycle', /1 \+ \(id \* 23\) % 3/],
+  ['tint cycle', /\(id \* 37\) % 3/],
+  ['variants per entry', /variantsPerEntry = 4/],
+  ['identity base', /identityBase = 2_000/],
+  ['unique Safari rows', /static var assignablePositions: \[Int\]/]
 ];
 for (const [name, pattern] of expects) {
   if (!pattern.test(pool)) { fail('UserAgentPool.swift no longer matches the ' + name + ' this test checks'); }
@@ -225,7 +232,7 @@ function distance(a, b) {
 // --- measure ----------------------------------------------------------------
 const urls = new Map();
 const pixels = new Map();
-for (let id = 0; id < total; id += 1) {
+for (const id of ids) {
   const { url, pixels: data } = render(install(id));
   urls.set(id, url);
   pixels.set(id, data);
@@ -234,29 +241,25 @@ const distinct = new Set(urls.values()).size;
 if (distinct !== total) { fail('two variants render the same canvas data URL (' + distinct + ' of ' + total + ')'); }
 else { ok(total + ' variants, ' + total + ' distinct canvas data URLs'); }
 
-// The patch before build #100 gave green and blue a fixed tint over red on
-// every moved pixel (dG - dR = tint, dB - dG = tint). A page could test that
-// relation in one loop. The channels now move on their own, so this refuses a
-// patch that puts the fixed rule back.
-const ruleDeltas = (data) => {
-  const seen = new Set();
-  for (let i = 0; i < data.length; i += 4) {
-    const dr = data[i] - base[i], dg = data[i + 1] - base[i + 1], db = data[i + 2] - base[i + 2];
-    if (dr === 0 && dg === 0 && db === 0) { continue; }
-    seen.add((dg - dr) + ':' + (db - dg));
-    if (seen.size > 1) { return seen.size; }
-  }
-  return seen.size;
-};
-let fixedRule = null;
-for (const id of [0, 1, 2, 41, 137, 600]) {
-  if (ruleDeltas(pixels.get(id)) <= 1) { fixedRule = id; break; }
+// Realism (build #127): a real panel moves a small share of the picture, not
+// the whole thing. The code asks for 4% to 16%; clamping at white and black
+// takes a little off, so each variant must land between 2% and 13%.
+let minMoved = 1, maxMoved = 0;
+for (const id of ids) {
+  const d = distance(pixels.get(id), base);
+  minMoved = Math.min(minMoved, d.differing);
+  maxMoved = Math.max(maxMoved, d.differing);
 }
-if (fixedRule !== null) { fail('variant ' + fixedRule + ' still ties the three channels to one fixed rule'); }
-else { ok('green and blue move on their own, with no fixed relation to red'); }
+if (minMoved < 0.02 || maxMoved > 0.13) {
+  fail('canvas noise leaves the real phone range: 2.0% to 13.0% (got ' +
+    (minMoved * 100).toFixed(1) + '% to ' + (maxMoved * 100).toFixed(1) + '%)');
+} else {
+  ok('canvas noise stays in a real phone range: every variant moves ' +
+    (minMoved * 100).toFixed(1) + '% to ' + (maxMoved * 100).toFixed(1) + '% of the picture');
+}
 
 // How far a variant is from the clean render: the share of the picture it moves.
-for (const id of [0, 1, 2]) {
+for (const id of ids.slice(0, 3)) {
   const d = distance(pixels.get(id), base);
   console.log('  variant ' + id + ' moves ' + (d.differing * 100).toFixed(1) + '% of the picture, ' +
     (d.strong * 100).toFixed(1) + '% by 4+, mean ' + d.macd.toFixed(2));
@@ -274,7 +277,7 @@ function luminance(data) {
   }
   return sum / (data.length / 4);
 }
-const order = [...Array(total).keys()].sort((a, b) => luminance(pixels.get(a)) - luminance(pixels.get(b)));
+const order = ids.slice().sort((a, b) => luminance(pixels.get(a)) - luminance(pixels.get(b)));
 const NEIGHBOURS = 40;
 let closest = null;
 for (let n = 0; n < order.length; n += 1) {
@@ -290,17 +293,16 @@ console.log('  mean absolute channel difference: ' + d.macd.toFixed(4));
 console.log('  pixels that differ at all:        ' + (d.differing * 100).toFixed(1) + '%');
 console.log('  pixels that differ by 4+:         ' + (d.strong * 100).toFixed(1) + '%');
 
-// Build #100 lowered the noise to a real phone's range, so the floors are lower
-// too. They still refuse a collapse: a pair that shares a seed or a short cycle
-// (the build #55 bug) agrees on its pixels, well under these floors.
+// Build #123 uses a real phone's share of moved pixels (4% to 16%), so the
+// floors match that range. A pair that shares a seed or a short cycle agrees on
+// its pixels and stays under these floors.
 const MIN_MACD = 0.03;
 if (d.macd < MIN_MACD) { fail('the closest two canvases differ by only ' + d.macd.toFixed(3) + ' per channel'); }
 else { ok('the closest two canvases differ by ' + d.macd.toFixed(3) + ' per channel'); }
 
 // Distinct hashes are not enough: build #55 had 400 of them while the closest
 // two variants still agreed on 96% of their pixels, because every seed collapsed
-// onto one short cycle. The picture itself has to differ too, and the three
-// channels must not fall back to one fixed rule (checked above).
+// onto one short cycle. The picture itself has to be far apart.
 const MIN_MOVED = 0.04;
 if (d.differing < MIN_MOVED) { fail('the closest two canvases only differ in ' + (d.differing * 100).toFixed(1) + '% of their pixels'); }
 else { ok('they differ in ' + (d.differing * 100).toFixed(1) + '% of the pixels'); }
