@@ -116,11 +116,14 @@ pixels by 7 to 24 steps, which read as edited, not as a phone.
 `Tools/canvas.test.mjs` runs the real patch against a fake canvas and measures
 the closest pair in the pool: it fails below 0.03 mean absolute channel
 difference, below 4% of pixels differing, or when all three channels still
-follow one fixed rule. Measured now, at 988 variants: **0.048 and 6.9%**.
+follow one fixed rule. Measured now, at 188 variants (47 Safari rows at 4
+identities each, `identityBase = 2_000`; the same pool as Cellu build 131):
+**0.050 and 5.5%**. The pool formulas in `UserAgentPool.swift` are density
+`4 + (id * 5) % 13`, step `1 + (id * 23) % 3` and tint `(id * 37) % 3`.
 It finds that pair through each variant's nearest neighbours in mean
-luminance, 40 on each side, because all 210,925 pairs take minutes. Run it by
-hand with `node Tools/canvas.test.mjs`; CI runs it before XcodeGen and
-`scripts/isolation-check.sh` has 26a–26e, 27a–27e, 28a–28e and 9ct.
+luminance, 40 on each side. Run it by hand with `node Tools/canvas.test.mjs`;
+CI runs it before XcodeGen and `scripts/isolation-check.sh` has 26a–26e,
+27a–27e, 28a–28e and 9ct.
 
 Never reintroduce a floating-point LCG in either patch, and never judge this by
 the hash alone: two different hashes can be the same picture.
@@ -131,7 +134,8 @@ The audio fingerprint a site actually takes is not the analyser: it is one
 `OfflineAudioContext` render, summed, and hashed. Until build #55 no patch
 touched it, so every X-Silo answered with WebKit's own value and **all 400
 variants shared one audio hash** — the owner saw exactly that. The pool holds
-988 variants since build #58 (38 phones at 26 each). `audioPatch` in
+188 variants (47 Safari rows at 4 identities each, the same as Cellu build
+131). `audioPatch` in
 `X-Silo/Web/Fingerprint.swift` now shapes the rendered buffer itself, once, and
 hands the same shaped buffer to `oncomplete`, the `complete` event and the
 promise. Never remove that, and never let a variant reuse a neighbour's numbers:
@@ -141,7 +145,7 @@ promise. Never remove that, and never let a variant reuse a neighbour's numbers:
 - the gain stays inside ±100 millionths (a hundredth of a percent) since
   build #92 — the ±30% of build #58 read as an edited browser, not a phone;
   the seed and the drift are what make every variant sum to its own value;
-- the drift spans 40 values by `6 + (id * 17) % 40`;
+- the drift spans 40 values by `5 + (id * 13) % 40`, from 5 to 44 millionths;
 - both are whole numbers, never a decimal, so no locale's separator reaches a page.
 
 `Tools/audio.test.mjs` runs the real injected patch against a fake WebKit and
@@ -150,18 +154,19 @@ where a gain leaves the ±100-millionth range a real phone stays in; CI runs it
 before XcodeGen, and `scripts/isolation-check.sh` has 25a–25e.
 Run it by hand with `node Tools/audio.test.mjs` after touching the patch.
 
-## Text metrics follow the unit too, and the font list stays the real one
+## No text-metrics patch, and no account or login screen
 
-`measureText` returns the width and ink box of a string; on one iPhone every
-unit would answer with the same numbers, so `textPatch` in
-`X-Silo/Web/Fingerprint.swift` scales the seven `TextMetrics.prototype` getters
-by this unit's own tiny shift (build #100): ±0.02%, held in billionths
-(`textShiftBillionths`), so no line break moves and no decimal separator of a
-locale reaches a page. The getters keep their native names. The font list is
-never invented: a real iPhone lists the same fonts, so only the measurements
-move. `Tools/text.test.mjs` runs the real patch against a fake `TextMetrics`
-and refuses two variants with the same shift; CI runs it after
-`canvas.test.mjs`, and `scripts/isolation-check.sh` has 9cs and 9cu.
+The current Cellu source has no `measureText` patch and no `Tools/text.test.mjs`;
+X-Silo is an exact copy of that source, so neither is present. Do not add a text
+patch or a text test without a new owner decision.
+
+The account feature is removed from X-Silo. `LoginView.swift`,
+`SyncSettingsView.swift` and the `Sync/` folder do not exist. `RootView` shows
+the shelf or the notes directly, with no sign-in gate. `SettingsView` has no
+account row. `X-SiloStore` has no sync engine and no snapshot apply. The exit
+probe uses the server URL directly (`ProxyProbe.ownServer`). Do not add a login
+screen, account row or sync engine back to X-Silo. `scripts/isolation-check.sh`
+checks `2` and `9cv` pin this.
 
 
 ## A filter rule is dropped, never widened
