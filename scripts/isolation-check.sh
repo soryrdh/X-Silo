@@ -31,7 +31,7 @@ check "4c new books take freshStore()" \
 
 # 5. Canvas and audio strengths follow the variant.
 check "5a strengths read the variant, not the slot" \
-  "grep -q 'canvasDensityPercent: density(forVariant: id)' X-Silo/Models/UserAgentPool.swift && ! grep -q 'forSlot:' X-Silo/Models/UserAgentPool.swift"
+  "grep -q 'canvasDensityPercent: density(forVariant: valueID)' X-Silo/Models/UserAgentPool.swift && ! grep -q 'forSlot:' X-Silo/Models/UserAgentPool.swift"
 check "5b the pool holds four identities on each unique Safari row, each strength different" \
   "grep -q 'static let variantsPerEntry = 4' X-Silo/Models/UserAgentPool.swift && grep -q 'static var assignablePositions' X-Silo/Models/UserAgentPool.swift && ! grep -q 'func mix' X-Silo/Models/UserAgentPool.swift"
 check "5c every identity has its own density and drift" \
@@ -396,6 +396,10 @@ check "9cr X-Silo has its own app icon" \
   "test -f X-Silo/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png && grep -q 'AppIcon-1024.png' X-Silo/Assets.xcassets/AppIcon.appiconset/Contents.json && grep -q 'ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon' project.yml"
 check "9cv no account engine or account settings row remains" \
   "! grep -rq 'SyncEngine' X-Silo && ! grep -rq 'SyncSettingsView' X-Silo && ! grep -q 'AccountRow' X-Silo/Views/SettingsView.swift && ! grep -q 'Keychain' -r X-Silo"
+
+# ---- X-Silo build 5: the 188 variants carry X-Silo's own values, not Cellu's.
+check "9cw the 188 X-Silo variants carry X-Silo's own values, not Cellu's" \
+  "grep -q 'static let xSiloValueSalt = 100_037' X-Silo/Models/UserAgentPool.swift && grep -q 'let valueID = id + xSiloValueSalt' X-Silo/Models/UserAgentPool.swift && grep -q 'xSiloValueSalt = 100_037' Tools/canvas.test.mjs && grep -q 'xSiloValueSalt = 100_037' Tools/audio.test.mjs"
 
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL CHECKS PASS"; else echo "SOME CHECKS FAILED"; fi

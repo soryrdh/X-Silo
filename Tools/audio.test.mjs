@@ -39,9 +39,11 @@ const slots = 4;
 const total = canonical.length * slots;
 const ids = [];
 for (const p of canonical) { for (let s = 0; s < slots; s += 1) { ids.push(2_000 + p * slots + s); } }
-const seedOf = (id) => 4_000_000 + ((id * 18_913) % 4_000_000);
-const gainOf = (id) => -100 + ((id * 7) % 201);
-const driftOf = (id) => 5 + ((id * 13) % 40);
+const valueSalt = 100_037;
+const valued = (id) => id + valueSalt;
+const seedOf = (id) => 4_000_000 + ((valued(id) * 18_913) % 4_000_000);
+const gainOf = (id) => -100 + ((valued(id) * 7) % 201);
+const driftOf = (id) => 5 + ((valued(id) * 13) % 40);
 
 const failures = [];
 const fail = (message) => { failures.push(message); console.error('FAIL ' + message); };
@@ -56,6 +58,7 @@ const expects = [
   ['drift steps', /\(id \* 13\) % 40/],
   ['variants per entry', /variantsPerEntry = 4/],
   ['identity base', /identityBase = 2_000/],
+  ['X-Silo value salt', /xSiloValueSalt = 100_037/],
   ['unique Safari rows', /static var assignablePositions: \[Int\]/]
 ];
 for (const [name, pattern] of expects) {

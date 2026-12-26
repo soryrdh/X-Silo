@@ -118,8 +118,12 @@ the closest pair in the pool: it fails below 0.03 mean absolute channel
 difference, below 4% of pixels differing, or when all three channels still
 follow one fixed rule. Measured now, at 188 variants (47 Safari rows at 4
 identities each, `identityBase = 2_000`; the same pool as Cellu build 131):
-**0.050 and 5.5%**. The pool formulas in `UserAgentPool.swift` are density
+**0.049 and 5.5%**. The pool formulas in `UserAgentPool.swift` are density
 `4 + (id * 5) % 13`, step `1 + (id * 23) % 3` and tint `(id * 37) % 3`.
+Since build 5 (X-Silo 3.0) every per-variant value is read from
+`id + xSiloValueSalt` with `xSiloValueSalt = 100_037`, so the 188 X-Silo
+variants differ from the 188 Cellu variants value for value while the variant
+numbers and Safari strings stay the same.
 It finds that pair through each variant's nearest neighbours in mean
 luminance, 40 on each side. Run it by hand with `node Tools/canvas.test.mjs`;
 CI runs it before XcodeGen and `scripts/isolation-check.sh` has 26a–26e,
@@ -135,7 +139,7 @@ The audio fingerprint a site actually takes is not the analyser: it is one
 touched it, so every X-Silo answered with WebKit's own value and **all 400
 variants shared one audio hash** — the owner saw exactly that. The pool holds
 188 variants (47 Safari rows at 4 identities each, the same as Cellu build
-131). `audioPatch` in
+131, with X-Silo's own value salt `100_037` since build 5). `audioPatch` in
 `X-Silo/Web/Fingerprint.swift` now shapes the rendered buffer itself, once, and
 hands the same shaped buffer to `oncomplete`, the `complete` event and the
 promise. Never remove that, and never let a variant reuse a neighbour's numbers:

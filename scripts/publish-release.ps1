@@ -2,9 +2,9 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $ipa = Join-Path $root 'x-silo\artifacts\X-Silo-unsigned.ipa'
 $repoName = 'X-Silo'
-$tag = 'build-4'
-$title = 'X-Silo 2.5 (build 4)'
-$notes = 'X-Silo 2.5, build 4. An exact copy of Cellu build 131 (60.0): the same 47-row Safari user agent pool with 4 identities each (188 variants), frozen OS tokens on iOS 26 and 27 rows, canvas and audio noise, and all current fixes. The account login is removed: X-Silo needs no account, opens straight to the shelf and notes, has no sign-in page or account settings, and the exit check uses the X-Silo server directly. X-Silos keep their phone and their place in the shelf. Unsigned IPA for sideloading.'
+$tag = 'build-5'
+$title = 'X-Silo 3.0 (build 5)'
+$notes = 'X-Silo 3.0, build 5. The 188 X-Silo variants now carry X-Silo values that differ from the 188 Cellu variants: every per-variant canvas, audio and storage value is read from the variant number plus X-Silo salt 100_037. The variant numbers (2_000 to 2_187), the 47 Safari rows and four identities per row stay the same, so a saved X-Silo keeps its phone number. Cellu is unchanged. Everything else matches Cellu build 131 (60.0) with the account login removed: no account, no sign-in page, no sync, canvas and audio noise, frozen OS tokens on iOS 26 and 27 rows. X-Silos keep their phone and their place in the shelf. Unsigned IPA for sideloading.'
 
 $accounts = @(
     @('aloayeigueh-stack', 'github-old.txt'),

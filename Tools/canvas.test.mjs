@@ -30,10 +30,12 @@ const slots = 4;
 const total = canonical.length * slots;
 const ids = [];
 for (const p of canonical) { for (let s = 0; s < slots; s += 1) { ids.push(2_000 + p * slots + s); } }
-const seedOf = (id) => 2_000 + id;
-const densityOf = (id) => 4 + (id * 5) % 13;
-const stepOf = (id) => 1 + (id * 23) % 3;
-const tintOf = (id) => (id * 37) % 3;
+const valueSalt = 100_037;
+const valued = (id) => id + valueSalt;
+const seedOf = (id) => 2_000 + valued(id);
+const densityOf = (id) => 4 + (valued(id) * 5) % 13;
+const stepOf = (id) => 1 + (valued(id) * 23) % 3;
+const tintOf = (id) => (valued(id) * 37) % 3;
 
 const failures = [];
 const fail = (m) => { failures.push(m); console.error('FAIL ' + m); };
@@ -47,6 +49,7 @@ const expects = [
   ['tint cycle', /\(id \* 37\) % 3/],
   ['variants per entry', /variantsPerEntry = 4/],
   ['identity base', /identityBase = 2_000/],
+  ['X-Silo value salt', /xSiloValueSalt = 100_037/],
   ['unique Safari rows', /static var assignablePositions: \[Int\]/]
 ];
 for (const [name, pattern] of expects) {

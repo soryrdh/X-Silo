@@ -383,6 +383,15 @@ enum UserAgentPool {
     /// records and are never handed out again.
     static let identityBase = 2_000
 
+    /// X-Silo's own value salt (build 5). X-Silo and Cellu carry the same 188
+    /// variant numbers and the same Safari strings, so without this salt
+    /// variant 2_000 of each app would report the same canvas, audio and
+    /// storage values. Every value that differs per variant is read from the
+    /// variant number plus this salt, so all 188 X-Silo variants differ from
+    /// the 188 Cellu variants value for value. The variant number itself does
+    /// not change, so a saved X-Silo keeps its number in the permanent record.
+    static let xSiloValueSalt = 100_037
+
     /// The rows a new X-Silo may wear: one per distinct Safari string, in table
     /// order. Duplicate rows stay in `entries` so saved positions still decode.
     static var assignablePositions: [Int] {
@@ -431,16 +440,17 @@ enum UserAgentPool {
     static func profile(at index: Int, variant: Int) -> DeviceProfile {
         let base = entries[screenPosition(index)].profile
         let id = variantID(at: index, variant: variant)
+        let valueID = id + xSiloValueSalt
         return DeviceProfile(width: base.width, height: base.height, scale: base.scale, cores: base.cores,
-                             canvasSeed: canvasSeed(forVariantID: id),
-                             audioSeed: audioSeed(forVariantID: id),
-                             canvasDensityPercent: density(forVariant: id),
-                             canvasStep: step(forVariant: id),
-                             canvasTint: tint(forVariant: id),
-                             audioDriftMillionths: drift(forVariant: id),
-                             audioGainMillionths: audioGain(forVariantID: id),
-                             storageOffsetGB: storageOffset(forVariant: id),
-                             storageFillMegabytesPerDay: storageFill(forVariant: id),
+                             canvasSeed: canvasSeed(forVariantID: valueID),
+                             audioSeed: audioSeed(forVariantID: valueID),
+                             canvasDensityPercent: density(forVariant: valueID),
+                             canvasStep: step(forVariant: valueID),
+                             canvasTint: tint(forVariant: valueID),
+                             audioDriftMillionths: drift(forVariant: valueID),
+                             audioGainMillionths: audioGain(forVariantID: valueID),
+                             storageOffsetGB: storageOffset(forVariant: valueID),
+                             storageFillMegabytesPerDay: storageFill(forVariant: valueID),
                              gpu: base.gpu)
     }
 
