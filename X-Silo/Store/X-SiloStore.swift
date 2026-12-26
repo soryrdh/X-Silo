@@ -403,7 +403,7 @@ final class SiloStore: ObservableObject {
         return changed
     }
 
-    /// Every X-Silo wears a phone of its own: at most `variantsPerEntry` (4)
+    /// Every X-Silo wears a phone of its own: at most `variantsPerEntry` (8)
     /// X-Silos share one Safari string, each on a different identity of it.
     /// More than that on one string looks like one browser counted twice. This
     /// repairs a file written by an earlier build, or by a copy that landed on
@@ -1252,9 +1252,11 @@ final class SiloStore: ObservableObject {
     private func claimVariant(forAgent index: Int, excluding siloID: UUID? = nil) -> Int? {
         let position = UserAgentPool.canonicalPosition(of: index)
         guard UserAgentPool.assignablePositions.contains(position) else { return nil }
-        // Build #130: a string holds variantsPerEntry (4) identities, so a
-        // deleted X-Silo's string may be worn again on a free identity; its own
-        // identity number stays spent in the permanent record.
+        // Build #130: a string holds variantsPerEntry identities (4 across
+        // Cellu's 188; 8 in X-Silo build 6 across the original 188 and the
+        // salted 188), so a deleted X-Silo's string may be worn again on a
+        // free identity; its own identity number stays spent in the permanent
+        // record.
         for slot in 0..<UserAgentPool.variantsPerEntry {
             let id = UserAgentPool.variantID(at: position, variant: slot)
             // An identity the permanent record holds is never handed out again.

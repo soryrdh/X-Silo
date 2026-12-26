@@ -1037,7 +1037,7 @@ enum Fingerprint {
     /// unit too: a real panel's share, 4% to 16% of the pixels by one to three
     /// steps (build #123). Clamping at white and black leaves the measured share
     /// between 2.9% and 11.6% over the pool; `Tools/canvas.test.mjs` measures
-    /// every one of the 188 variants and fails if any leaves that real-phone
+    /// every one of the 376 variants and fails if any leaves that real-phone
     /// range (build #127).
     ///
     /// Two things make the distance real. The step moves **up or down** per
@@ -1288,8 +1288,8 @@ enum Fingerprint {
     /// millionths (0.01% either way), the tiny gain a real phone's compressor
     /// has (build #123), so two variants never sum to the same value and the
     /// hash of that sum is nowhere near its neighbour's. `Tools/audio.test.mjs`
-    /// checks that gain and drift stay in that real-phone range for all 100
-    /// variants (build #127). The gain is applied to the buffer itself, once, so
+    /// checks that gain and drift stay in that real-phone range for all 376
+    /// variants (build #127, X-Silo build 6). The gain is applied to the buffer itself, once, so
     /// `oncomplete`, the `complete` event and the promise all hand the page the
     /// same shaped buffer, and a page that renders twice in one visit reads the
     /// same numbers both times.

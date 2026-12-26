@@ -21,17 +21,23 @@ const path = process.argv[2] || 'X-Silo/Web/Fingerprint.swift';
 const source = fs.readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
 const lines = source.split('\n');
 
-// The pool, mirrored from UserAgentPool.swift (build #130): 47 rows, one per
-// real iOS release for these three phones, each with a distinct Safari string
-// and four identities (slots 0 to 3), 188 in all.
+// The pool, mirrored from UserAgentPool.swift (X-Silo build 6): 47 rows, one
+// per real iOS release for these three phones, each with a distinct Safari
+// string and eight identities: slots 0 to 3 are the original 188 (2_000 to
+// 2_187) and slots 4 to 7 are the salted 188 (3_000 to 3_187), 376 in all.
 const canonical = [];
 for (let position = 0; position <= 46; position += 1) { canonical.push(position); }
-const slots = 4;
+const slots = 8;
+const batchSize = 4;
 const total = canonical.length * slots;
 const ids = [];
-for (const p of canonical) { for (let s = 0; s < slots; s += 1) { ids.push(2_000 + p * slots + s); } }
+for (const p of canonical) {
+  for (let s = 0; s < slots; s += 1) {
+    ids.push((s < batchSize ? 2_000 : 3_000) + p * batchSize + (s % batchSize));
+  }
+}
 const valueSalt = 100_037;
-const valued = (id) => id + valueSalt;
+const valued = (id) => id >= 3_000 ? id - 3_000 + 2_000 + valueSalt : id;
 const seedOf = (id) => 2_000 + valued(id);
 const densityOf = (id) => 4 + (valued(id) * 5) % 13;
 const stepOf = (id) => 1 + (valued(id) * 23) % 3;
@@ -47,8 +53,10 @@ const expects = [
   ['density', /4 \+ \(id \* 5\) % 13/],
   ['step cycle', /1 \+ \(id \* 23\) % 3/],
   ['tint cycle', /\(id \* 37\) % 3/],
-  ['variants per entry', /variantsPerEntry = 4/],
+  ['variants per entry', /variantsPerEntry = 8/],
+  ['batch size', /batchSize = 4/],
   ['identity base', /identityBase = 2_000/],
+  ['second batch base', /secondBatchBase = 3_000/],
   ['X-Silo value salt', /xSiloValueSalt = 100_037/],
   ['unique Safari rows', /static var assignablePositions: \[Int\]/]
 ];

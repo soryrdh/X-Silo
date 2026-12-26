@@ -421,9 +421,10 @@ struct Silo: Identifiable, Codable, Hashable {
         UserAgentPool.agent(at: userAgentIndex)
     }
 
-    /// The identity slot of this X-Silo on its Safari string. Build #130 gives
-    /// each string four identities (0 to 3), so two X-Silos can wear one string
-    /// and still differ in canvas and audio. `nil` in files written before
+    /// The identity slot of this X-Silo on its Safari string. X-Silo build 6
+    /// gives each string eight identities (0 to 7): 0 to 3 are the original
+    /// set and 4 to 7 the salted set, so X-Silos can wear one string and still
+    /// differ in canvas and audio. `nil` in files written before
     /// variants existed, where it falls back to the X-Silo's own seed.
     private(set) var variantFlag: Int? = nil
 

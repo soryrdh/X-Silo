@@ -368,10 +368,17 @@ enum UserAgentPool {
     /// string, build #126 extends the pool to 100 unique Safari strings, and
     /// build #129 trims it to the 47 iOS releases Apple really shipped for these
     /// three phones as of 2026-12-25. Build #130 gives each of those 47 strings
-    /// four identities: 188 in all. Four X-Silos can wear one Safari string and
-    /// still look like four phones, because each identity has its own canvas
-    /// and audio values.
-    static let variantsPerEntry = 4
+    /// four identities: 188 in all. X-Silo build 5 gave those 188 its own salted
+    /// values, and build 6 keeps both sets on every string: slots 0 to 3 are the
+    /// original 188 (the same values as Cellu, variant numbers 2_000 to 2_187)
+    /// and slots 4 to 7 are the salted 188 of build 5 (variant numbers 3_000 to
+    /// 3_187). That is 8 identities on each of the 47 strings, 376 in all. Eight
+    /// X-Silos can wear one Safari string and still look like eight phones,
+    /// because every identity has its own canvas and audio values.
+    static let variantsPerEntry = 8
+
+    /// Identities in one batch on each string: 4 original, 4 salted.
+    static let batchSize = 4
 
     /// Where the identity numbers of this scheme start. Build #125 gives the
     /// 28 identities numbers from here up, build #126 extends the pool to 100
@@ -383,13 +390,18 @@ enum UserAgentPool {
     /// records and are never handed out again.
     static let identityBase = 2_000
 
-    /// X-Silo's own value salt (build 5). X-Silo and Cellu carry the same 188
-    /// variant numbers and the same Safari strings, so without this salt
-    /// variant 2_000 of each app would report the same canvas, audio and
-    /// storage values. Every value that differs per variant is read from the
-    /// variant number plus this salt, so all 188 X-Silo variants differ from
-    /// the 188 Cellu variants value for value. The variant number itself does
-    /// not change, so a saved X-Silo keeps its number in the permanent record.
+    /// Where the identity numbers of the salted batch start (build 6). The
+    /// original batch keeps 2_000 to 2_187, so a saved X-Silo keeps its number
+    /// and gets the values it had before build 5. The salted batch holds the
+    /// 188 values build 5 gave the variants, under numbers no earlier scheme
+    /// used: 3_000 to 3_187.
+    static let secondBatchBase = 3_000
+
+    /// X-Silo's own value salt (build 5). X-Silo and Cellu carry the same Safari
+    /// strings, so without this salt the salted batch would report the same
+    /// canvas, audio and storage values as Cellu. Every value of the salted
+    /// batch is read from the slot's original number plus this salt; the
+    /// original batch reads its own number and matches Cellu build 131.
     static let xSiloValueSalt = 100_037
 
     /// The rows a new X-Silo may wear: one per distinct Safari string, in table
@@ -408,13 +420,26 @@ enum UserAgentPool {
         return assignablePositions.first { screenPosition($0) == position } ?? position
     }
 
-    /// Every identity a X-Silo can wear: 47 browser strings, four identities
-    /// each, is 188 (build #130).
+    /// Every identity a X-Silo can wear: 47 browser strings, eight identities
+    /// each (4 original and 4 salted), is 376 (build 6).
     static var totalVariants: Int { assignablePositions.count * variantsPerEntry }
 
     static func variantID(at index: Int, variant: Int) -> Int {
         let slot = ((variant % variantsPerEntry) + variantsPerEntry) % variantsPerEntry
-        return identityBase + screenPosition(index) * variantsPerEntry + slot
+        let base = slot < batchSize ? identityBase : secondBatchBase
+        return base + screenPosition(index) * batchSize + slot % batchSize
+    }
+
+    /// The number the per-variant value formulas read. The original batch
+    /// (2_000 to 2_187) reads its own number, so it has the same values as
+    /// Cellu. The salted batch (3_000 to 3_187) reads the number of the same
+    /// slot in the original batch plus `xSiloValueSalt`, which is the salted
+    /// set build 5 made.
+    static func valueID(forVariantID id: Int) -> Int {
+        if id >= secondBatchBase {
+            return id - secondBatchBase + identityBase + xSiloValueSalt
+        }
+        return id
     }
 
     /// Maps a variant number from the old 26-slot scheme onto the current
@@ -428,11 +453,15 @@ enum UserAgentPool {
 
     /// The entry a whole-pool number names.
     static func entryIndex(ofVariantID id: Int) -> Int {
-        min(max((id - identityBase) / variantsPerEntry, 0), entries.count - 1)
+        let base = id >= secondBatchBase ? secondBatchBase : identityBase
+        return min(max((id - base) / batchSize, 0), entries.count - 1)
     }
 
     /// The slot inside that entry.
-    static func slot(ofVariantID id: Int) -> Int { max(id - identityBase, 0) % variantsPerEntry }
+    static func slot(ofVariantID id: Int) -> Int {
+        if id >= secondBatchBase { return batchSize + max(id - secondBatchBase, 0) % batchSize }
+        return max(id - identityBase, 0) % batchSize
+    }
 
     /// The profile for one variant: the phone's screen, cores and GPU — the
     /// numbers a page can check against the agent — and that variant's own
@@ -440,7 +469,7 @@ enum UserAgentPool {
     static func profile(at index: Int, variant: Int) -> DeviceProfile {
         let base = entries[screenPosition(index)].profile
         let id = variantID(at: index, variant: variant)
-        let valueID = id + xSiloValueSalt
+        let valueID = valueID(forVariantID: id)
         return DeviceProfile(width: base.width, height: base.height, scale: base.scale, cores: base.cores,
                              canvasSeed: canvasSeed(forVariantID: valueID),
                              audioSeed: audioSeed(forVariantID: valueID),

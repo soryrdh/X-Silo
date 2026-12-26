@@ -116,14 +116,18 @@ pixels by 7 to 24 steps, which read as edited, not as a phone.
 `Tools/canvas.test.mjs` runs the real patch against a fake canvas and measures
 the closest pair in the pool: it fails below 0.03 mean absolute channel
 difference, below 4% of pixels differing, or when all three channels still
-follow one fixed rule. Measured now, at 188 variants (47 Safari rows at 4
-identities each, `identityBase = 2_000`; the same pool as Cellu build 131):
-**0.049 and 5.5%**. The pool formulas in `UserAgentPool.swift` are density
-`4 + (id * 5) % 13`, step `1 + (id * 23) % 3` and tint `(id * 37) % 3`.
-Since build 5 (X-Silo 3.0) every per-variant value is read from
-`id + xSiloValueSalt` with `xSiloValueSalt = 100_037`, so the 188 X-Silo
-variants differ from the 188 Cellu variants value for value while the variant
-numbers and Safari strings stay the same.
+follow one fixed rule. Measured now, at 376 variants (47 Safari rows at 8
+identities each, `variantsPerEntry = 8`, `batchSize = 4`): the closest pair of
+all 376 is **0.049 per channel in 5.4% of the pixels**. Each Safari string
+carries two batches of 4: slots 0 to 3 are the original 188 (variant numbers
+`identityBase = 2_000` to 2_187, the same values as Cellu build 131) and slots
+4 to 7 are the salted 188 of build 5 (numbers 3_000 to 3_187). The pool
+formulas in `UserAgentPool.swift` are density `4 + (id * 5) % 13`, step
+`1 + (id * 23) % 3` and tint `(id * 37) % 3`. `valueID(forVariantID:)` reads
+the original batch at its own number and the salted batch at
+`id - secondBatchBase + identityBase + xSiloValueSalt` with
+`xSiloValueSalt = 100_037`, so all 376 variants differ from one another and
+stay in a real phone's range.
 It finds that pair through each variant's nearest neighbours in mean
 luminance, 40 on each side. Run it by hand with `node Tools/canvas.test.mjs`;
 CI runs it before XcodeGen and `scripts/isolation-check.sh` has 26a–26e,
@@ -138,8 +142,11 @@ The audio fingerprint a site actually takes is not the analyser: it is one
 `OfflineAudioContext` render, summed, and hashed. Until build #55 no patch
 touched it, so every X-Silo answered with WebKit's own value and **all 400
 variants shared one audio hash** — the owner saw exactly that. The pool holds
-188 variants (47 Safari rows at 4 identities each, the same as Cellu build
-131, with X-Silo's own value salt `100_037` since build 5). `audioPatch` in
+376 variants (47 Safari rows at 8 identities each: the original 188 at Cellu
+values and the 188 salted values of build 5, `xSiloValueSalt = 100_037`).
+The gain has 201 whole-millionth steps in its real-phone range, so each batch
+of 188 has distinct gains and the two batches share some steps; seeds and
+drift keep all 376 audio sums and sample patterns distinct. `audioPatch` in
 `X-Silo/Web/Fingerprint.swift` now shapes the rendered buffer itself, once, and
 hands the same shaped buffer to `oncomplete`, the `complete` event and the
 promise. Never remove that, and never let a variant reuse a neighbour's numbers:

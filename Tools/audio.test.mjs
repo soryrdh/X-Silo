@@ -35,12 +35,17 @@ const lines = source.split('\n');
 // with a distinct Safari string and four identities (slots 0 to 3), 188 in all.
 const canonical = [];
 for (let position = 0; position <= 46; position += 1) { canonical.push(position); }
-const slots = 4;
+const slots = 8;
+const batchSize = 4;
 const total = canonical.length * slots;
 const ids = [];
-for (const p of canonical) { for (let s = 0; s < slots; s += 1) { ids.push(2_000 + p * slots + s); } }
+for (const p of canonical) {
+  for (let s = 0; s < slots; s += 1) {
+    ids.push((s < batchSize ? 2_000 : 3_000) + p * batchSize + (s % batchSize));
+  }
+}
 const valueSalt = 100_037;
-const valued = (id) => id + valueSalt;
+const valued = (id) => id >= 3_000 ? id - 3_000 + 2_000 + valueSalt : id;
 const seedOf = (id) => 4_000_000 + ((valued(id) * 18_913) % 4_000_000);
 const gainOf = (id) => -100 + ((valued(id) * 7) % 201);
 const driftOf = (id) => 5 + ((valued(id) * 13) % 40);
@@ -56,8 +61,10 @@ const expects = [
   ['gain spread', /-100 \+ \(id \* 7\) % 201/],
   ['gain range', /-100 \+/],
   ['drift steps', /\(id \* 13\) % 40/],
-  ['variants per entry', /variantsPerEntry = 4/],
+  ['variants per entry', /variantsPerEntry = 8/],
+  ['batch size', /batchSize = 4/],
   ['identity base', /identityBase = 2_000/],
+  ['second batch base', /secondBatchBase = 3_000/],
   ['X-Silo value salt', /xSiloValueSalt = 100_037/],
   ['unique Safari rows', /static var assignablePositions: \[Int\]/]
 ];
@@ -231,14 +238,20 @@ for (const id of ids) {
 if (seeds.size !== total) { fail('two variants share an audio seed (' + seeds.size + ' of ' + total + ')'); }
 else { ok(total + ' variants, ' + total + ' distinct audio seeds'); }
 
-const sorted = [...gains].sort((a, b) => a - b);
-if (new Set(gains).size !== total) { fail('two variants share an audio gain'); }
-else { ok(total + ' variants, ' + total + ' distinct audio gains'); }
+// Build #123 holds the gain to a real phone's range: -100 to +100 millionths
+// (a hundredth of a percent either way). That range has 201 whole-millionth
+// steps, so each batch of 188 has its own distinct gains and the two batches
+// share some steps between them. The seeds and drift keep every reading apart;
+// the sums and sample patterns below prove it for all 376 variants.
+const perBatch = [ids.filter((id) => id < 3_000), ids.filter((id) => id >= 3_000)];
+for (const [n, batch] of perBatch.entries()) {
+  const own = new Set(batch.map(gainOf));
+  if (own.size !== batch.length) { fail('two variants of batch ' + (n + 1) + ' share an audio gain'); }
+  else { ok('batch ' + (n + 1) + ': ' + batch.length + ' variants, ' + own.size + ' distinct audio gains'); }
+}
+const sorted = [...new Set(gains)].sort((a, b) => a - b);
 let smallest = Infinity;
 for (let i = 1; i < sorted.length; i += 1) { smallest = Math.min(smallest, sorted[i] - sorted[i - 1]); }
-// Build #123 holds the gain to a real phone's range: -100 to +97 millionths
-// (a hundredth of a percent either way), so neighbours are a few millionths
-// apart instead of hundreds.
 if (smallest < 1) { fail('neighbouring gains are only ' + smallest + ' millionths apart'); }
 else { ok('the closest two gains are ' + smallest + ' millionths apart'); }
 

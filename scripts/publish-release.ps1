@@ -2,9 +2,9 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $ipa = Join-Path $root 'x-silo\artifacts\X-Silo-unsigned.ipa'
 $repoName = 'X-Silo'
-$tag = 'build-5'
-$title = 'X-Silo 3.0 (build 5)'
-$notes = 'X-Silo 3.0, build 5. The 188 X-Silo variants now carry X-Silo values that differ from the 188 Cellu variants: every per-variant canvas, audio and storage value is read from the variant number plus X-Silo salt 100_037. The variant numbers (2_000 to 2_187), the 47 Safari rows and four identities per row stay the same, so a saved X-Silo keeps its phone number. Cellu is unchanged. Everything else matches Cellu build 131 (60.0) with the account login removed: no account, no sign-in page, no sync, canvas and audio noise, frozen OS tokens on iOS 26 and 27 rows. X-Silos keep their phone and their place in the shelf. Unsigned IPA for sideloading.'
+$tag = 'build-6'
+$title = 'X-Silo 3.5 (build 6)'
+$notes = 'X-Silo 3.5, build 6. The pool now holds 376 variants: the 47 Safari rows at 8 identities each. Slots 0 to 3 are the original 188 variants with the Cellu build 131 values (variant numbers 2_000 to 2_187, so a saved X-Silo keeps its number and values), and slots 4 to 7 are the 188 salted X-Silo variants from build 5 (numbers 3_000 to 3_187, salt 100_037). All 376 have their own canvas, audio and storage values, stay in a real phone range, and differ from one another; the self-tests pass for all 376. Cellu is unchanged. No account, no sign-in page, no sync. Unsigned IPA for sideloading.'
 
 $accounts = @(
     @('aloayeigueh-stack', 'github-old.txt'),

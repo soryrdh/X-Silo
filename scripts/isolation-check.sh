@@ -33,7 +33,7 @@ check "4c new books take freshStore()" \
 check "5a strengths read the variant, not the slot" \
   "grep -q 'canvasDensityPercent: density(forVariant: valueID)' X-Silo/Models/UserAgentPool.swift && ! grep -q 'forSlot:' X-Silo/Models/UserAgentPool.swift"
 check "5b the pool holds four identities on each unique Safari row, each strength different" \
-  "grep -q 'static let variantsPerEntry = 4' X-Silo/Models/UserAgentPool.swift && grep -q 'static var assignablePositions' X-Silo/Models/UserAgentPool.swift && ! grep -q 'func mix' X-Silo/Models/UserAgentPool.swift"
+  "grep -q 'static let variantsPerEntry = 8' X-Silo/Models/UserAgentPool.swift && grep -q 'static var assignablePositions' X-Silo/Models/UserAgentPool.swift && ! grep -q 'func mix' X-Silo/Models/UserAgentPool.swift"
 check "5c every identity has its own density and drift" \
   "grep -qF '4 + (id * 5) % 13' X-Silo/Models/UserAgentPool.swift && grep -qF '(id * 13) % 40' X-Silo/Models/UserAgentPool.swift"
 
@@ -176,8 +176,8 @@ check "26d every identity has its own density and step" \
   "grep -qF '4 + (id * 5) % 13' X-Silo/Models/UserAgentPool.swift && grep -qF '1 + (id * 23) % 3' X-Silo/Models/UserAgentPool.swift"
 
 # ---- Build #57: 650 variants, each a brand new phone.
-check "27a the pool holds 47 real iOS release rows with 47 unique Safari strings at four identities each, 188 in all" \
-  "test \$(grep -c 'entry(\"iPhone' X-Silo/Models/UserAgentPool.swift) -eq 47 && grep -q 'variantsPerEntry = 4' X-Silo/Models/UserAgentPool.swift && grep -q 'assignablePositions.count \* variantsPerEntry' X-Silo/Models/UserAgentPool.swift"
+check "27a the pool holds 47 real iOS release rows with 47 unique Safari strings at eight identities each, 376 in all" \
+  "test \$(grep -c 'entry(\"iPhone' X-Silo/Models/UserAgentPool.swift) -eq 47 && grep -q 'variantsPerEntry = 8' X-Silo/Models/UserAgentPool.swift && grep -q 'assignablePositions.count \* variantsPerEntry' X-Silo/Models/UserAgentPool.swift"
 check "27b the canvas noise is a real phone range, 4% to 16% of pixels" \
   "grep -qF '4 + (id * 5) % 13' X-Silo/Models/UserAgentPool.swift && grep -qF '1 + (id * 23) % 3' X-Silo/Models/UserAgentPool.swift"
 check "27c every identity shifts colour by its own tint" \
@@ -196,8 +196,8 @@ check "28c the canvas step stays at one to three" \
   "grep -qF '1 + (id * 23) % 3' X-Silo/Models/UserAgentPool.swift"
 check "28d every identity has one of three tints" \
   "grep -qF '(id * 37) % 3' X-Silo/Models/UserAgentPool.swift"
-check "28e the self-tests agree on 188 identities" \
-  "grep -q 'const slots = 4' Tools/canvas.test.mjs && grep -q 'const slots = 4' Tools/audio.test.mjs && grep -q 'const total = canonical.length \* slots' Tools/canvas.test.mjs && grep -q 'const total = canonical.length \* slots' Tools/audio.test.mjs"
+check "28e the self-tests agree on 376 identities" \
+  "grep -q 'const slots = 8' Tools/canvas.test.mjs && grep -q 'const slots = 8' Tools/audio.test.mjs && grep -q 'const total = canonical.length \* slots' Tools/canvas.test.mjs && grep -q 'const total = canonical.length \* slots' Tools/audio.test.mjs"
 check "26e the canvas self-test ships and runs in CI" \
   "test -f Tools/canvas.test.mjs && grep -q 'Tools/canvas.test.mjs' .github/workflows/ios.yml"
 
@@ -248,8 +248,8 @@ check "9v a proxy with a missing or unusable exit never borrows the phone's zone
   "grep -q 'usableProxy' X-Silo/Models/X-Silo.swift && grep -q 'proxy?.isUsable == true' X-Silo/Models/X-Silo.swift"
 check "9w a check that disagrees runs once more with the measured exit" \
   "grep -q 'func retry(with region: ProxyRegion)' X-Silo/Web/SelfCheck.swift && grep -q 'retry(with: exit)' X-Silo/Web/SelfCheck.swift && grep -q 'retries == 0' X-Silo/Web/SelfCheck.swift"
-check "9x the app version is 2.5" \
-  "grep -q 'MARKETING_VERSION: \"2.5\"' project.yml"
+check "9x the app version is 3.5" \
+  "grep -q 'MARKETING_VERSION: \"3.5\"' project.yml"
 
 # ---- Build #78: no page falls back to the real phone.
 check "9y no browsing persona falls back to the phone" \
@@ -369,12 +369,12 @@ check "9bv a new X-Silo does not treat every old visitor ID as its own collision
 check "9bw a thawed X-Silo puts its page back and frozen pages survive normal trimming" \
   "grep -q 'objectWillChange.send()' X-Silo/Web/BrowserModel.swift && grep -q 'if model.isFrozen { return }' X-Silo/Web/WebContainer.swift && grep -q 'func trim(keeping count: Int = BrowserSessions.capacity, force: Bool = false)' X-Silo/Web/BrowserSessions.swift && grep -q 'trim(keeping: 1, force: true)' X-Silo/Web/BrowserSessions.swift && grep -q 'phase == .background || phase == .inactive' X-Silo/Views/BrowserScreen.swift"
 
-check "9bx the pool holds four identities per Safari string and saved X-Silos move onto them" \
-  "grep -q 'static let variantsPerEntry = 4' X-Silo/Models/UserAgentPool.swift && grep -q 'static let identityBase = 2_000' X-Silo/Models/UserAgentPool.swift && grep -q 'identityBase + screenPosition(index)' X-Silo/Models/UserAgentPool.swift && grep -q 'private static let variantScheme = 4' X-Silo/Store/X-SiloStore.swift && grep -q 'usedVariantIDs = \\[\\]' X-Silo/Store/X-SiloStore.swift && grep -q 'guard saved < SiloStore.variantScheme else { return }' X-Silo/Store/X-SiloStore.swift && grep -q 'if !assignVariant(to: &silos\[index\])' X-Silo/Store/X-SiloStore.swift"
+check "9bx the pool holds eight identities per Safari string and saved X-Silos move onto them" \
+  "grep -q 'static let variantsPerEntry = 8' X-Silo/Models/UserAgentPool.swift && grep -q 'static let identityBase = 2_000' X-Silo/Models/UserAgentPool.swift && grep -q 'let base = slot < batchSize ? identityBase : secondBatchBase' X-Silo/Models/UserAgentPool.swift && grep -q 'private static let variantScheme = 4' X-Silo/Store/X-SiloStore.swift && grep -q 'usedVariantIDs = \\[\\]' X-Silo/Store/X-SiloStore.swift && grep -q 'guard saved < SiloStore.variantScheme else { return }' X-Silo/Store/X-SiloStore.swift && grep -q 'if !assignVariant(to: &silos\[index\])' X-Silo/Store/X-SiloStore.swift"
 check "9by a deleted X-Silo identity stays spent in the permanent record; its Safari string can be worn again on a free identity" \
   "grep -q 'static func holds(agent: String, excluding siloID: UUID?)' X-Silo/Models/X-SiloLedger.swift && grep -q 'row.agent == agent' X-Silo/Models/X-SiloLedger.swift && grep -q 'static func holds(variantID: Int, excluding siloID: UUID?)' X-Silo/Models/X-SiloLedger.swift && grep -q 'for slot in 0..<UserAgentPool.variantsPerEntry' X-Silo/Store/X-SiloStore.swift && grep -q 'CelluLedger.holds(variantID: id, excluding: siloID)' X-Silo/Store/X-SiloStore.swift && grep -q 'CelluLedger.holds(variantID: silo.variantID, excluding: silo.id)' X-Silo/Store/X-SiloStore.swift && grep -q 'guard identityIsFree(silo) else { return false }' X-Silo/Store/X-SiloStore.swift && grep -q 'guard identityIsFree(copy) else { return nil }' X-Silo/Store/X-SiloStore.swift"
-check "9bz the pool holds 47 unique Safari strings and 188 identities" \
-  "test \$(grep -c 'entry(\"iPhone' X-Silo/Models/UserAgentPool.swift) -eq 47 && test \$(grep -o 'safari: \"[^\"]*\"' X-Silo/Models/UserAgentPool.swift | sort -u | wc -l) -eq 47 && grep -q 'static let variantsPerEntry = 4' X-Silo/Models/UserAgentPool.swift && grep -q 'static var totalVariants: Int { assignablePositions.count \* variantsPerEntry }' X-Silo/Models/UserAgentPool.swift"
+check "9bz the pool holds 47 unique Safari strings and 376 identities" \
+  "test \$(grep -c 'entry(\"iPhone' X-Silo/Models/UserAgentPool.swift) -eq 47 && test \$(grep -o 'safari: \"[^\"]*\"' X-Silo/Models/UserAgentPool.swift | sort -u | wc -l) -eq 47 && grep -q 'static let variantsPerEntry = 8' X-Silo/Models/UserAgentPool.swift && grep -q 'static var totalVariants: Int { assignablePositions.count \* variantsPerEntry }' X-Silo/Models/UserAgentPool.swift"
 check "9bz1 the iOS 26 and 27 rows freeze the OS token and put the real release in Version/" \
   "test \$(grep -c 'os: \"18_6\", safari: \"26.0\"' X-Silo/Models/UserAgentPool.swift) -eq 1 && test \$(grep -c 'os: \"18_6\", safari: \"26.0.1\"' X-Silo/Models/UserAgentPool.swift) -eq 1 && test \$(grep -c 'os: \"18_6_2\", safari: \"26.1\"' X-Silo/Models/UserAgentPool.swift) -eq 1 && test \$(grep -c 'os: \"18_7\", safari: \"26\.' X-Silo/Models/UserAgentPool.swift) -eq 17 && test \$(grep -c 'os: \"18_7\", safari: \"27\.' X-Silo/Models/UserAgentPool.swift) -eq 7"
 check "9bz2 parsing, the picker and the device agent read the release from Version/" \
@@ -386,7 +386,7 @@ check "9c1 getters refuse a wrong receiver and no patch shadows the instance" \
   "grep -q 'var brand = function (target, self)' X-Silo/Web/Fingerprint.swift && grep -q 'if (!brand(target, this)) { throw new TypeError(\"Type error\"); }' X-Silo/Web/Fingerprint.swift && grep -q \"throw new TypeError('Type error')\" X-Silo/Web/Surface.swift && ! grep -q 'tool.replace(clipboard, \"read\"' X-Silo/Web/Fingerprint.swift && grep -q 'permissionsProto' X-Silo/Web/Fingerprint.swift && ! grep -q 'Object.defineProperty(navigator, \"gpu\"' X-Silo/Web/Fingerprint.swift"
 check "9c2 a cross-frame toString call still reads a replacement as native code" \
   "grep -q 'source.indexOf(\"return body.apply(this, arguments)\"' X-Silo/Web/Fingerprint.swift && grep -q \"source.indexOf('return body.apply(this, arguments)')\" X-Silo/Web/Surface.swift && grep -q 'hasOwnProperty.call(this, \"prototype\")' X-Silo/Web/Fingerprint.swift"
-check "9c3 all 188 variants stay in a real phone's canvas and audio noise range" \
+check "9c3 all 376 variants stay in a real phone's canvas and audio noise range" \
   "grep -q 'canvas noise stays in a real phone' Tools/canvas.test.mjs && grep -q 'audio noise stays in a real phone' Tools/audio.test.mjs"
 
 # ---- X-Silo build 4: own name, own icon, and no account login.
@@ -399,7 +399,11 @@ check "9cv no account engine or account settings row remains" \
 
 # ---- X-Silo build 5: the 188 variants carry X-Silo's own values, not Cellu's.
 check "9cw the 188 X-Silo variants carry X-Silo's own values, not Cellu's" \
-  "grep -q 'static let xSiloValueSalt = 100_037' X-Silo/Models/UserAgentPool.swift && grep -q 'let valueID = id + xSiloValueSalt' X-Silo/Models/UserAgentPool.swift && grep -q 'xSiloValueSalt = 100_037' Tools/canvas.test.mjs && grep -q 'xSiloValueSalt = 100_037' Tools/audio.test.mjs"
+  "grep -q 'static let xSiloValueSalt = 100_037' X-Silo/Models/UserAgentPool.swift && grep -q 'valueID(forVariantID: id)' X-Silo/Models/UserAgentPool.swift && grep -q 'xSiloValueSalt = 100_037' Tools/canvas.test.mjs && grep -q 'xSiloValueSalt = 100_037' Tools/audio.test.mjs"
+
+# ---- X-Silo build 6: the original 188 and the salted 188 together, 376 in all.
+check "9cx the pool holds both batches on every Safari string, 376 variants in all" \
+  "grep -q 'static let variantsPerEntry = 8' X-Silo/Models/UserAgentPool.swift && grep -q 'static let batchSize = 4' X-Silo/Models/UserAgentPool.swift && grep -q 'static let secondBatchBase = 3_000' X-Silo/Models/UserAgentPool.swift && grep -q 'return id - secondBatchBase + identityBase + xSiloValueSalt' X-Silo/Models/UserAgentPool.swift && grep -q 'const slots = 8' Tools/canvas.test.mjs && grep -q 'const slots = 8' Tools/audio.test.mjs && grep -q '376' Tools/canvas.test.mjs && grep -q '376' Tools/audio.test.mjs"
 
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL CHECKS PASS"; else echo "SOME CHECKS FAILED"; fi
